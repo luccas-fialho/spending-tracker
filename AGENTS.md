@@ -39,16 +39,22 @@ organizador-de-gastos/
 │   └── categories.json # regras externas de categorização por palavras-chave
 ├── src/                # código da aplicação
 │   ├── schema.py       # contrato e validação do DataFrame padronizado
+│   ├── analytics/
+│   │   └── monthly.py  # filtragem e agregação mensal de gastos em centavos
 │   ├── categorizer/
 │   │   ├── rules.py    # normalização, busca por palavra inteira e especificidade
 │   │   ├── llm.py      # contrato desacoplado de LLM e fallback seguro
 │   │   └── hybrid.py   # pipeline puro DataFrame -> DataFrame de categorização
+│   ├── charts/
+│   │   └── monthly.py  # formatação BRL e gráficos interativos mensais (Plotly)
 │   ├── parser/
 │   │   └── nubank.py   # importação e limpeza do extrato Nubank
 │   └── storage/
 │       └── sqlite.py   # persistência local de DataFrames em SQLite
 ├── tests/              # testes (pytest)
+│   ├── test_analytics.py
 │   ├── test_categorizer.py
+│   ├── test_charts.py
 │   ├── test_nubank.py
 │   └── test_sqlite.py
 └── data/               # extratos e saídas locais (fora do git)
