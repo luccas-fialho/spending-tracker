@@ -32,6 +32,7 @@ Aplicação em Python para organizar gastos pessoais a partir de extratos bancá
 
 ```
 organizador-de-gastos/
+├── README.md           # documentação principal do projeto para portfólio
 ├── AGENTS.md           # instruções do projeto
 ├── CLAUDE.md           # referencia o AGENTS.md
 ├── pyproject.toml      # configuração e dependências (uv)
