@@ -13,8 +13,10 @@ Aplicação em Python para organizar gastos pessoais a partir de extratos bancá
 - Python 3.11+
 - pandas (leitura, limpeza e agregação dos dados)
 - Biblioteca de gráficos: plotly (gráficos interativos para portfólio)
-- Testes: pytest
-- Interface: aplicação web (backend API + frontend), a ser plugada após o core estar pronto e testado (stack web específica a definir na etapa de apresentação)
+- Testes: pytest (com `httpx` para `TestClient`)
+- Backend API: FastAPI + Uvicorn
+- Frontend Web: React + TypeScript + Vite + Tailwind CSS + Plotly.js
+- LLM opcional: adaptadores HTTP padrão (`urllib.request`) para Ollama local ou API Gemini, desativados por padrão (`LLM_PROVIDER=none` via `.env`)
 
 ## Convenções
 
@@ -34,14 +36,19 @@ organizador-de-gastos/
 ├── CLAUDE.md           # referencia o AGENTS.md
 ├── pyproject.toml      # configuração e dependências (uv)
 ├── uv.lock             # lockfile de dependências
-├── .gitignore          # ignora .venv/, data/, bancos locais e caches
+├── .env.example        # variáveis opcionais de LLM (Ollama/Gemini) e caminhos
+├── .gitignore          # ignora .venv/, data/, node_modules/, dist/ e bancos locais
 ├── config/
 │   └── categories.json # regras externas de categorização por palavras-chave
-├── src/                # código da aplicação
+├── src/                # código backend e core da aplicação
 │   ├── schema.py       # contrato e validação do DataFrame padronizado
 │   ├── analytics/
 │   │   └── monthly.py  # filtragem e agregação mensal de gastos em centavos
+│   ├── api/
+│   │   ├── app.py      # endpoints REST FastAPI (upload CSV, meses e painel)
+│   │   └── schemas.py  # contratos Pydantic de resposta
 │   ├── categorizer/
+│   │   ├── adapters.py # adaptadores HTTP opcionais (Ollama/Gemini) e leitura .env
 │   │   ├── rules.py    # normalização, busca por palavra inteira e especificidade
 │   │   ├── llm.py      # contrato desacoplado de LLM e fallback seguro
 │   │   └── hybrid.py   # pipeline puro DataFrame -> DataFrame de categorização
@@ -51,10 +58,20 @@ organizador-de-gastos/
 │   │   └── nubank.py   # importação e limpeza do extrato Nubank
 │   └── storage/
 │       └── sqlite.py   # persistência local de DataFrames em SQLite
+├── frontend/           # SPA React + TypeScript + Vite + Tailwind CSS + Plotly.js
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── App.tsx
+│       ├── components/
+│       ├── services/
+│       └── types/
 ├── tests/              # testes (pytest)
 │   ├── test_analytics.py
+│   ├── test_api.py
 │   ├── test_categorizer.py
 │   ├── test_charts.py
+│   ├── test_llm_adapters.py
 │   ├── test_nubank.py
 │   └── test_sqlite.py
 └── data/               # extratos e saídas locais (fora do git)
@@ -64,8 +81,12 @@ Ajustar esta seção conforme a estrutura real evoluir.
 
 ## Comandos
 
-- Instalar / sincronizar dependências: `uv sync`
-- Rodar testes: `uv run pytest`
+- Instalar / sincronizar dependências Python: `uv sync`
+- Rodar testes do backend/core: `uv run pytest`
+- Subir API FastAPI em desenvolvimento: `uv run uvicorn src.api.app:app --reload`
+- Instalar dependências do frontend: `npm --prefix frontend install`
+- Subir frontend Vite em desenvolvimento: `npm --prefix frontend run dev`
+- Build de produção do frontend: `npm --prefix frontend run build`
 
 ## Decisões tomadas
 
@@ -80,11 +101,12 @@ Ajustar esta seção conforme a estrutura real evoluir.
 - **Persistência**: SQLite local (`sqlite3` da biblioteca padrão), atuando exclusivamente como camada de armazenamento (carrega/salva `DataFrame`; agregação e lógica de negócio seguem em `pandas`). `identifier` é a `PRIMARY KEY` para deduplicação e para evitar reprocessar transações já categorizadas pelo LLM.
 - **Categorização**: abordagem híbrida — (1) regras em arquivo JSON externo com normalização de texto (minúsculas, remoção de acentos, substituição de caracteres especiais por espaço) e busca por palavra(s) inteira(s) (`\b`), com prioridade para regra mais específica/longa; em empate exato de especificidade entre categorias diferentes, cai em `"Outros"` (sem depender da ordem do JSON e sem gastar chamada de LLM); (2) fallback via contrato/interface desacoplada de LLM (permite rodar local, API gratuita ou modo sem LLM), passando lista fechada de categorias e `temperature=0`; (3) fallback final `"Outros"` para transações não classificáveis, respostas inválidas do LLM ou LLM indisponível.
 
-- **Visualização e Interface**: `plotly` (interatividade para portfólio, aceitando maior peso); interface final será aplicação web (backend + frontend, com foco em portfólio fullstack), construída **somente após** o core em Python (ingestão, SQLite, categorização híbrida/LLM, agregação e gráficos) estar pronto e testado.
+- **Visualização e Interface**: `plotly` no Python serializado em JSON para renderização interativa com `plotly.js-dist-min` no frontend; backend REST em **FastAPI** e frontend SPA em **React + TypeScript + Vite + Tailwind CSS**.
+- **Adaptadores de LLM**: desativado por padrão (`LLM_PROVIDER=none`), com suporte opcional configurável via `.env` para **Ollama local** ou **Google Gemini REST API** usando apenas HTTP da biblioteca padrão (`urllib.request`), respeitando o contrato `LLMClassifier` com `temperature=0` e fallback `"Outros"`.
 
 ## Decisões em aberto
 
-- Stack específica de backend/frontend web (definir apenas após concluir o core).
+- Nenhuma decisão arquitetural pendente no momento.
 
 ## Regras para o Claude
 

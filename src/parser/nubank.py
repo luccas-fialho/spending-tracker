@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Sequence
 from decimal import Decimal, InvalidOperation
+import io
 import math
 from pathlib import Path
 
@@ -164,6 +165,38 @@ def combine_transactions(dataframes: Iterable[pd.DataFrame]) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
+def read_raw_nubank_csv_bytes(
+    content: bytes,
+    *,
+    source_name: str = "<upload>",
+    encoding: str | None = None,
+) -> pd.DataFrame:
+    """Decodifica e lê o conteúdo bruto em bytes de um CSV do Nubank como texto."""
+    if not content or not content.strip():
+        raise ValueError(f"O arquivo CSV está vazio: {source_name}")
+
+    encodings_to_try = (encoding,) if encoding is not None else CANDIDATE_ENCODINGS
+    last_decode_error: UnicodeDecodeError | None = None
+
+    for candidate_encoding in encodings_to_try:
+        try:
+            decoded_text = content.decode(candidate_encoding)
+            return pd.read_csv(
+                io.StringIO(decoded_text),
+                sep=",",
+                dtype="str",
+                keep_default_na=False,
+            )
+        except UnicodeDecodeError as exc:
+            last_decode_error = exc
+        except pd.errors.EmptyDataError as exc:
+            raise ValueError(f"O arquivo CSV está vazio: {source_name}") from exc
+
+    raise ValueError(
+        f"Não foi possível decodificar o arquivo CSV: {source_name}"
+    ) from last_decode_error
+
+
 def read_raw_nubank_csv(
     file_path: str | Path,
     encoding: str | None = None,
@@ -173,26 +206,11 @@ def read_raw_nubank_csv(
     if not path.is_file():
         raise FileNotFoundError(f"Arquivo CSV não encontrado: {path}")
 
-    encodings_to_try = (encoding,) if encoding is not None else CANDIDATE_ENCODINGS
-    last_decode_error: UnicodeDecodeError | None = None
-
-    for candidate_encoding in encodings_to_try:
-        try:
-            return pd.read_csv(
-                path,
-                sep=",",
-                encoding=candidate_encoding,
-                dtype="str",
-                keep_default_na=False,
-            )
-        except UnicodeDecodeError as exc:
-            last_decode_error = exc
-        except pd.errors.EmptyDataError as exc:
-            raise ValueError(f"O arquivo CSV está vazio: {path}") from exc
-
-    raise ValueError(
-        f"Não foi possível decodificar o arquivo CSV: {path}"
-    ) from last_decode_error
+    return read_raw_nubank_csv_bytes(
+        path.read_bytes(),
+        source_name=str(path),
+        encoding=encoding,
+    )
 
 
 def load_nubank_csv(
