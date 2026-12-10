@@ -1,0 +1,16 @@
+# Ambiente virtual
+.venv/
+
+# Dados reais do usuário (extratos, banco local, saídas)
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Segredos / variáveis de ambiente
+.env
+
+# Cache Python e testes
+__pycache__/
+*.py[cod]
+.pytest_cache/
