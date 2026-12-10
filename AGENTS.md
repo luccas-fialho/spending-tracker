@@ -35,13 +35,20 @@ organizador-de-gastos/
 ├── pyproject.toml      # configuração e dependências (uv)
 ├── uv.lock             # lockfile de dependências
 ├── .gitignore          # ignora .venv/, data/, bancos locais e caches
+├── config/
+│   └── categories.json # regras externas de categorização por palavras-chave
 ├── src/                # código da aplicação
 │   ├── schema.py       # contrato e validação do DataFrame padronizado
+│   ├── categorizer/
+│   │   ├── rules.py    # normalização, busca por palavra inteira e especificidade
+│   │   ├── llm.py      # contrato desacoplado de LLM e fallback seguro
+│   │   └── hybrid.py   # pipeline puro DataFrame -> DataFrame de categorização
 │   ├── parser/
 │   │   └── nubank.py   # importação e limpeza do extrato Nubank
 │   └── storage/
 │       └── sqlite.py   # persistência local de DataFrames em SQLite
 ├── tests/              # testes (pytest)
+│   ├── test_categorizer.py
 │   ├── test_nubank.py
 │   └── test_sqlite.py
 └── data/               # extratos e saídas locais (fora do git)

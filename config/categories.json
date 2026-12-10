@@ -1,0 +1,87 @@
+{
+  "Alimentação": [
+    "ifood",
+    "uber eats",
+    "rappi",
+    "padaria",
+    "panificadora",
+    "restaurante",
+    "lanchonete",
+    "cafeteria",
+    "supermercado",
+    "mercado",
+    "hortifruti",
+    "acougue",
+    "pao de acucar"
+  ],
+  "Transporte": [
+    "uber",
+    "99app",
+    "99pop",
+    "posto",
+    "combustivel",
+    "gasolina",
+    "etanol",
+    "estacionamento",
+    "pedagio",
+    "sem parar",
+    "metro",
+    "onibus",
+    "bilhete unico"
+  ],
+  "Moradia": [
+    "aluguel",
+    "condominio",
+    "energia eletrica",
+    "conta de luz",
+    "agua e esgoto",
+    "saneamento",
+    "gas encanado",
+    "ultragaz",
+    "internet fibra",
+    "iptu"
+  ],
+  "Saúde": [
+    "farmacia",
+    "drogaria",
+    "drogasil",
+    "droga raia",
+    "pague menos",
+    "consulta medica",
+    "clinica",
+    "laboratorio",
+    "hospital",
+    "plano de saude"
+  ],
+  "Lazer": [
+    "cinema",
+    "ingresso",
+    "teatro",
+    "show",
+    "netflix",
+    "spotify",
+    "steam",
+    "playstation",
+    "xbox"
+  ],
+  "Educação": [
+    "faculdade",
+    "universidade",
+    "mensalidade escolar",
+    "curso online",
+    "livraria"
+  ],
+  "Compras": [
+    "mercado livre",
+    "amazon",
+    "shopee",
+    "magazine luiza",
+    "vestuario"
+  ],
+  "Receita": [
+    "salario",
+    "remuneracao",
+    "reembolso",
+    "rendimento"
+  ]
+}
