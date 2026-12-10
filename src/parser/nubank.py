@@ -7,6 +7,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.schema import (
+    STANDARD_COLUMNS,
+    create_empty_transactions_dataframe,
+    validate_transactions_dataframe,
+)
+
 REQUIRED_NUBANK_COLUMNS: tuple[str, ...] = (
     "Data",
     "Valor",
@@ -14,28 +20,7 @@ REQUIRED_NUBANK_COLUMNS: tuple[str, ...] = (
     "Descrição",
 )
 
-STANDARD_COLUMNS: tuple[str, ...] = (
-    "identifier",
-    "transaction_date",
-    "value_in_cents",
-    "description",
-    "category",
-)
-
 CANDIDATE_ENCODINGS: tuple[str, ...] = ("utf-8-sig", "cp1252", "latin-1")
-
-
-def _empty_standard_dataframe() -> pd.DataFrame:
-    """Cria um DataFrame vazio seguindo o modelo interno padronizado."""
-    return pd.DataFrame(
-        {
-            "identifier": pd.Series(dtype="str"),
-            "transaction_date": pd.Series(dtype="datetime64[us]"),
-            "value_in_cents": pd.Series(dtype="int64"),
-            "description": pd.Series(dtype="str"),
-            "category": pd.Series(dtype="str"),
-        }
-    )
 
 
 def parse_value_to_cents(raw_value: str | int | Decimal) -> int:
@@ -105,7 +90,7 @@ def parse_nubank_dataframe(raw_df: pd.DataFrame) -> pd.DataFrame:
         )
 
     if raw_df.empty:
-        return _empty_standard_dataframe()
+        return create_empty_transactions_dataframe()
 
     if raw_df["Identificador"].isna().any():
         raise ValueError("Identificador ausente em uma ou mais transações.")
@@ -163,20 +148,15 @@ def combine_transactions(dataframes: Iterable[pd.DataFrame]) -> pd.DataFrame:
     """Consolida múltiplos DataFrames padronizados deduplicando por ``identifier``."""
     frames: list[pd.DataFrame] = []
     for df in dataframes:
-        missing_columns = [
-            column for column in STANDARD_COLUMNS if column not in df.columns
-        ]
-        if missing_columns:
-            missing_list = ", ".join(missing_columns)
-            raise ValueError(f"Colunas do modelo interno ausentes: {missing_list}")
+        validate_transactions_dataframe(df)
         frames.append(df.loc[:, list(STANDARD_COLUMNS)])
 
     if not frames:
-        return _empty_standard_dataframe()
+        return create_empty_transactions_dataframe()
 
     combined = pd.concat(frames, ignore_index=True)
     if combined.empty:
-        return _empty_standard_dataframe()
+        return create_empty_transactions_dataframe()
 
     return combined.drop_duplicates(
         subset=["identifier"],

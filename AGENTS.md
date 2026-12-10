@@ -36,10 +36,14 @@ organizador-de-gastos/
 ├── uv.lock             # lockfile de dependências
 ├── .gitignore          # ignora .venv/, data/, bancos locais e caches
 ├── src/                # código da aplicação
-│   └── parser/
-│       └── nubank.py   # importação e limpeza do extrato Nubank
+│   ├── schema.py       # contrato e validação do DataFrame padronizado
+│   ├── parser/
+│   │   └── nubank.py   # importação e limpeza do extrato Nubank
+│   └── storage/
+│       └── sqlite.py   # persistência local de DataFrames em SQLite
 ├── tests/              # testes (pytest)
-│   └── test_nubank.py
+│   ├── test_nubank.py
+│   └── test_sqlite.py
 └── data/               # extratos e saídas locais (fora do git)
 ```
 
