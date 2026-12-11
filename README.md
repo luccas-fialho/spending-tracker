@@ -1,6 +1,6 @@
-# Organizador de Gastos
+# spending-tracker
 
-Aplicação fullstack em **Python + React/TypeScript** para organizar finanças pessoais a partir de extratos bancários em CSV do Nubank, com **categorização híbrida** (motor determinístico de regras JSON + fallback opcional via LLM) e **gráficos mensais interativos** em Plotly.
+Aplicação fullstack em **Python + React/TypeScript** que organiza gastos pessoais a partir de extratos bancários em CSV do Nubank, com **categorização híbrida** (motor determinístico de regras JSON + fallback opcional via LLM) e **gráficos mensais interativos** em Plotly.
 
 ---
 
@@ -44,7 +44,7 @@ Aplicação fullstack em **Python + React/TypeScript** para organizar finanças 
 ## Estrutura do Projeto
 
 ```text
-organizador-de-gastos/
+spending-tracker/
 ├── config/
 │   └── categories.json       # Regras externas de categorização por palavras-chave
 ├── src/
@@ -67,7 +67,7 @@ organizador-de-gastos/
 │       ├── app.py            # Endpoints REST FastAPI
 │       └── schemas.py        # Modelos Pydantic de resposta
 ├── frontend/                 # SPA React + TypeScript + Vite + Tailwind + Plotly.js
-├── tests/                    # 145 testes unitários e de integração (pytest)
+├── tests/                    # 193 testes unitários e de integração (pytest)
 ├── data/                     # Banco SQLite e extratos locais (ignorado pelo Git)
 └── .env.example              # Exemplo de configuração opcional de LLM e caminhos
 ```
@@ -81,9 +81,12 @@ organizador-de-gastos/
 - **Python 3.11+** e [`uv`](https://docs.astral.sh/uv/)
 - **Node.js 20+** e `npm`
 
-### 1. Instalar dependências
+### 1. Clonar e instalar dependências
 
 ```bash
+git clone https://github.com/luccas-fialho/spending-tracker.git
+cd spending-tracker
+
 # Ambiente Python (.venv)
 uv sync
 
@@ -145,3 +148,14 @@ uv run pytest -v
 # Verificação estrita de tipos TypeScript e build de produção do frontend
 npm --prefix frontend run build
 ```
+
+---
+
+## Próximos Passos
+
+- **Fatura do cartão de crédito**: importar o CSV da fatura do Nubank para detalhar o que hoje aparece como um único `"Pagamento de fatura"`, sem contar o mesmo gasto duas vezes (pagamento na conta + compras na fatura).
+- **Mais bancos**: um parser por banco (Inter, Itaú, C6, Banco do Brasil etc.) convertendo para o mesmo `DataFrame` padronizado, com detecção automática do formato do arquivo; avaliar também o formato OFX, comum a vários bancos.
+- **Correção manual de categoria**: trocar a categoria de uma transação pela interface e, opcionalmente, transformar a correção em regra para as próximas importações.
+- **Visão entre meses**: evolução dos gastos por categoria ao longo do ano e médias mensais.
+- **Orçamento por categoria**: definir um limite mensal e acompanhar quanto já foi usado.
+- **Modo escuro**, com as cores dos gráficos validadas também para fundo escuro.
