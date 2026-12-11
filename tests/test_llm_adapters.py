@@ -1,6 +1,7 @@
 """Testes unitários para adaptadores HTTP de LLM (Ollama e Gemini) e configuração .env."""
 
 from pathlib import Path
+import urllib.error
 from typing import Any
 
 import pytest
@@ -171,3 +172,111 @@ class TestEnvConfigurationFactory:
                 env={"LLM_PROVIDER": "desconhecido"},
                 env_file=tmp_path / "vazio.env",
             )
+
+
+class TestGeminiBatchClassification:
+    """Modo lote do Gemini: uma requisição, JSON estruturado e enum fechado."""
+
+    @staticmethod
+    def _response(text: str) -> dict[str, Any]:
+        return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+
+    def test_defaults_to_free_tier_model(self) -> None:
+        adapter = GeminiLLMClassifier(api_key="chave-ficticia")
+        assert adapter.model == "gemini-3.5-flash-lite"
+
+    def test_sends_single_request_with_enum_schema_and_maps_ids(self) -> None:
+        captured: list[dict[str, Any]] = []
+
+        def fake_post(
+            url: str,
+            payload: dict[str, Any],
+            headers: dict[str, str],
+            timeout: float,
+        ) -> dict[str, Any]:
+            captured.append(payload)
+            return self._response(
+                '[{"id": 2, "category": "Alimentação"}, {"id": 1, "category": "Lazer"},'
+                ' {"id": 99, "category": "Lazer"}, {"id": true, "category": "Lazer"}]'
+            )
+
+        adapter = GeminiLLMClassifier(
+            api_key="chave-ficticia", http_post_json=fake_post
+        )
+        categories = ("Alimentação", "Lazer", "Outros")
+        answers = adapter.classify_batch(
+            ["CINEMA FICTICIO", "PIZZARIA FICTICIA", "LOJA SEM RESPOSTA"],
+            categories,
+        )
+
+        assert answers == {
+            "CINEMA FICTICIO": "Lazer",
+            "PIZZARIA FICTICIA": "Alimentação",
+        }
+        assert len(captured) == 1
+        config = captured[0]["generationConfig"]
+        assert config["temperature"] == 0.0
+        assert config["responseMimeType"] == "application/json"
+        enum = config["responseSchema"]["items"]["properties"]["category"]["enum"]
+        assert enum == list(categories)
+        prompt = captured[0]["contents"][0]["parts"][0]["text"]
+        assert "1. CINEMA FICTICIO" in prompt
+        assert "3. LOJA SEM RESPOSTA" in prompt
+
+    @pytest.mark.parametrize("text", ["não é json", '{"id": 1}'])
+    def test_invalid_json_returns_empty_mapping(self, text: str) -> None:
+        adapter = GeminiLLMClassifier(
+            api_key="chave-ficticia",
+            http_post_json=lambda *args: self._response(text),
+        )
+        assert adapter.classify_batch(["X"], ("Lazer", "Outros")) == {}
+
+
+class TestGeminiRetry:
+    """Novas tentativas em erros transitórios da cota gratuita."""
+
+    @staticmethod
+    def _http_error(code: int) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError(
+            "https://exemplo.invalid", code, "erro", hdrs=None, fp=None  # type: ignore[arg-type]
+        )
+
+    def test_retries_on_503_then_succeeds_with_exponential_wait(self) -> None:
+        attempts: list[int] = []
+        waits: list[float] = []
+
+        def flaky_post(*args: Any) -> dict[str, Any]:
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise self._http_error(503)
+            return {"candidates": [{"content": {"parts": [{"text": "Lazer"}]}}]}
+
+        adapter = GeminiLLMClassifier(
+            api_key="chave-ficticia",
+            http_post_json=flaky_post,
+            retry_base_seconds=1.0,
+            sleep=waits.append,
+        )
+        assert adapter.classify("CINEMA FICTICIO", ("Lazer", "Outros")) == "Lazer"
+        assert len(attempts) == 3
+        assert waits == [1.0, 2.0]
+
+    @pytest.mark.parametrize(("code", "expected_attempts"), [(404, 1), (429, 3)])
+    def test_gives_up_on_permanent_errors_or_after_max_retries(
+        self, code: int, expected_attempts: int
+    ) -> None:
+        attempts: list[int] = []
+
+        def failing_post(*args: Any) -> dict[str, Any]:
+            attempts.append(1)
+            raise self._http_error(code)
+
+        adapter = GeminiLLMClassifier(
+            api_key="chave-ficticia",
+            http_post_json=failing_post,
+            max_retries=2,
+            sleep=lambda seconds: None,
+        )
+        with pytest.raises(urllib.error.HTTPError):
+            adapter.classify_batch(["X"], ("Lazer", "Outros"))
+        assert len(attempts) == expected_attempts

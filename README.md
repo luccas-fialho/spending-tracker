@@ -8,8 +8,10 @@ Aplicação fullstack em **Python + React/TypeScript** para organizar finanças 
 
 1. **Importação de extratos CSV**: upload de um ou múltiplos arquivos `.csv` do extrato de conta do Nubank, com detecção automática de encoding (`UTF-8`, `UTF-8 BOM`, `CP1252`, `Latin-1`) e deduplicação automática entre extratos sobrepostos.
 2. **Categorização híbrida de gastos**:
+   - **Leitura da contraparte**: em Pix, TED, compras no débito e boletos, só o nome de quem recebeu/enviou é classificado (banco, agência, conta e documento são descartados). Pix de/para **pessoa física** (CPF mascarado) vai direto para `"Transferências"`, sem regras nem LLM — nomes de pessoas nunca saem da máquina.
    - **Regras em JSON externo** (`config/categories.json`): normalização Unicode (minúsculas, remoção de acentos e símbolos especiais) + busca por palavra(s) inteira(s) (`\b`) com prioridade para a regra mais específica.
-   - **Fallback desacoplado via LLM (opcional)**: interface `LLMClassifier` com lista fechada de categorias e `temperature=0`, compatível com **Ollama local** ou **Google Gemini API** via `.env` (desativado por padrão, sem exigir chave externa).
+   - **Fallback desacoplado via LLM (opcional)**: interface `LLMClassifier` com lista fechada de categorias e `temperature=0`, compatível com **Ollama local** ou **Google Gemini API** (modelo gratuito `gemini-3.5-flash-lite`, em lote: uma requisição para até 50 estabelecimentos) via `.env` (desativado por padrão, sem exigir chave externa).
+   - **Reclassificação**: o botão "Reclassificar tudo" (`POST /api/transactions/recategorize`) reaplica as regras atuais e o LLM a todas as transações salvas.
    - **Fallback final seguro**: transações não identificadas, empates exatos entre categorias distintas ou falhas/indisponibilidade do LLM caem automaticamente em `"Outros"`.
 3. **Painel e gráficos do mês**: seleção de mês de referência, indicadores de gasto líquido, gráficos interativos de barras e rosca (Plotly), filtro rápido por categoria e tabela detalhada de movimentações.
 
@@ -52,6 +54,7 @@ organizador-de-gastos/
 │   ├── storage/
 │   │   └── sqlite.py         # Persistência SQLite com preservação de categorias
 │   ├── categorizer/
+│   │   ├── description.py    # Contraparte do Pix/débito e detecção de pessoa física
 │   │   ├── rules.py          # Normalização textual, regex \b e especificidade
 │   │   ├── llm.py            # Protocolo LLMClassifier e validação de lista fechada
 │   │   ├── adapters.py       # Adaptadores HTTP opcionais (Ollama/Gemini) e .env
@@ -97,6 +100,8 @@ cp .env.example .env
 ```
 
 Edite o `.env` escolhendo `LLM_PROVIDER=ollama` (com Ollama rodando localmente) ou `LLM_PROVIDER=gemini` (informando `GEMINI_API_KEY`).
+
+Para o Gemini gratuito, gere a chave no [Google AI Studio](https://aistudio.google.com/apikey) sem ativar faturamento. Na cota gratuita, o Google pode usar o conteúdo enviado para melhorar seus produtos: só nomes de estabelecimentos/empresas são enviados (Pix para pessoa física não passa pelo LLM).
 
 ### 3. Iniciar Backend e Frontend
 

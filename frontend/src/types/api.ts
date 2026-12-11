@@ -15,6 +15,11 @@ export interface ImportCsvResponse {
   available_months: AvailableMonthItem[];
 }
 
+export interface RecategorizeResponse {
+  total_transactions: number;
+  changed_transactions: number;
+}
+
 export interface CategoryExpenseItem {
   category: string;
   net_expense_in_cents: number;

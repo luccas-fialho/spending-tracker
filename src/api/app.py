@@ -21,6 +21,7 @@ from src.api.schemas import (
     HealthResponse,
     ImportCsvResponse,
     MonthlyDashboardResponse,
+    RecategorizeResponse,
     TransactionItem,
 )
 from src.categorizer.adapters import (
@@ -196,6 +197,42 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             new_records_saved=new_records,
             total_stored_transactions=len(final_df),
             available_months=_build_available_month_items(final_df),
+        )
+
+    @api.post(
+        "/api/transactions/recategorize",
+        response_model=RecategorizeResponse,
+    )
+    def recategorize_stored_transactions() -> RecategorizeResponse:
+        """Reaplica regras atuais e LLM a todas as transações já salvas."""
+        rules = load_rules_from_json(active_settings.rules_path)
+        stored_df = load_transactions(active_settings.database_path)
+        if stored_df.empty:
+            return RecategorizeResponse(total_transactions=0, changed_transactions=0)
+
+        recategorized_df = categorize_transactions(
+            stored_df,
+            rules,
+            llm_classifier=active_settings.llm_classifier,
+            overwrite_existing=True,
+        )
+        previous = dict(zip(stored_df["identifier"], stored_df["category"]))
+        changed = sum(
+            1
+            for identifier, category in zip(
+                recategorized_df["identifier"],
+                recategorized_df["category"],
+            )
+            if previous.get(identifier) != category
+        )
+        save_transactions(
+            recategorized_df,
+            active_settings.database_path,
+            overwrite_categories=True,
+        )
+        return RecategorizeResponse(
+            total_transactions=len(recategorized_df),
+            changed_transactions=changed,
         )
 
     @api.get("/api/months/{year}/{month}", response_model=MonthlyDashboardResponse)

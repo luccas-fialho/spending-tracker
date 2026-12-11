@@ -12,7 +12,16 @@
     "mercado",
     "hortifruti",
     "acougue",
-    "pao de acucar"
+    "pao de acucar",
+    "pizzaria",
+    "hamburgueria",
+    "sorveteria",
+    "gelateria",
+    "churros",
+    "lanches",
+    "alimentos",
+    "atacadao",
+    "assai"
   ],
   "Transporte": [
     "uber",
@@ -51,7 +60,8 @@
     "clinica",
     "laboratorio",
     "hospital",
-    "plano de saude"
+    "plano de saude",
+    "academia"
   ],
   "Lazer": [
     "cinema",
@@ -76,12 +86,33 @@
     "amazon",
     "shopee",
     "magazine luiza",
-    "vestuario"
+    "vestuario",
+    "americanas",
+    "magalu",
+    "shein",
+    "aliexpress"
   ],
   "Receita": [
     "salario",
     "remuneracao",
     "reembolso",
     "rendimento"
+  ],
+  "Cuidados pessoais": [
+    "cosmeticos",
+    "perfumaria",
+    "barbearia",
+    "salao de beleza",
+    "manicure",
+    "estetica"
+  ],
+  "Fatura do cartão": [
+    "pagamento de fatura"
+  ],
+  "Transferências": [
+    "credito em conta"
+  ],
+  "Outros": [
+    "mercado pago"
   ]
 }

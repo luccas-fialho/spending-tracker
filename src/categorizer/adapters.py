@@ -4,10 +4,20 @@ from collections.abc import Callable, Mapping, Sequence
 import json
 import os
 from pathlib import Path
+import time
 from typing import Any
+from urllib import error as urllib_error
 from urllib import request as urllib_request
 
 from src.categorizer.llm import DEFAULT_LLM_TEMPERATURE, LLMClassifier
+
+DEFAULT_GEMINI_TIMEOUT_SECONDS = 30.0
+
+# Erros transitórios comuns na cota gratuita: limite de requisições (429) e
+# sobrecarga do modelo (500/503). Tentativas extras com espera crescente.
+TRANSIENT_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 500, 503})
+DEFAULT_GEMINI_MAX_RETRIES = 3
+DEFAULT_GEMINI_RETRY_BASE_SECONDS = 5.0
 
 HttpPostJsonFn = Callable[
     [str, dict[str, Any], dict[str, str], float],
@@ -16,7 +26,9 @@ HttpPostJsonFn = Callable[
 
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+# Modelo com cota gratuita na API do Gemini (entrada e saída "Free of charge").
+# O gemini-2.5-flash-lite não é mais liberado para chaves novas (HTTP 404).
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 
@@ -57,6 +69,42 @@ def build_classification_prompt(
         "Se não for possível identificar com segurança, responda Outros.\n"
         f"Descrição da transação: {description}"
     )
+
+
+def build_batch_classification_prompt(
+    descriptions: Sequence[str],
+    categories: Sequence[str],
+) -> str:
+    """Monta prompt de classificação em lote com itens numerados a partir de 1."""
+    options = ", ".join(categories)
+    items = "\n".join(
+        f"{index}. {description}" for index, description in enumerate(descriptions, 1)
+    )
+    return (
+        "Você é um classificador financeiro de extratos bancários brasileiros.\n"
+        "Cada item é o nome de um estabelecimento ou empresa que recebeu ou "
+        "enviou dinheiro.\n"
+        f"Categorias permitidas: [{options}].\n"
+        "Para cada item, escolha EXATAMENTE UMA categoria da lista acima.\n"
+        "Se não for possível identificar com segurança (ex.: intermediadores de "
+        "pagamento genéricos), use Outros.\n"
+        'Responda com um array JSON de objetos {"id": <número do item>, '
+        '"category": <categoria>}, um para cada item.\n'
+        f"Itens:\n{items}"
+    )
+
+
+def _extract_gemini_text(data: Mapping[str, Any]) -> str | None:
+    """Extrai o texto do primeiro candidato de uma resposta ``generateContent``."""
+    candidates = data.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        return None
+    content = candidates[0].get("content") if isinstance(candidates[0], dict) else None
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
+        return None
+    text = parts[0].get("text")
+    return text.strip() if isinstance(text, str) else None
 
 
 class OllamaLLMClassifier:
@@ -104,9 +152,14 @@ class GeminiLLMClassifier:
         api_key: str,
         model: str = DEFAULT_GEMINI_MODEL,
         base_url: str = DEFAULT_GEMINI_BASE_URL,
-        timeout_seconds: float = 10.0,
+        timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
         http_post_json: HttpPostJsonFn = _default_http_post_json,
+        max_retries: int = DEFAULT_GEMINI_MAX_RETRIES,
+        retry_base_seconds: float = DEFAULT_GEMINI_RETRY_BASE_SECONDS,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        if max_retries < 0:
+            raise ValueError("O número de novas tentativas não pode ser negativo.")
         if not api_key.strip():
             raise ValueError("A chave GEMINI_API_KEY não pode ser vazia.")
         if not model.strip():
@@ -116,6 +169,26 @@ class GeminiLLMClassifier:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self._http_post_json = http_post_json
+        self.max_retries = max_retries
+        self.retry_base_seconds = retry_base_seconds
+        self._sleep = sleep
+
+    def _post_with_retry(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+    ) -> dict[str, Any]:
+        """Envia a requisição repetindo em erros transitórios (429/500/503)."""
+        for attempt in range(self.max_retries + 1):
+            try:
+                return self._http_post_json(url, payload, headers, self.timeout_seconds)
+            except urllib_error.HTTPError as exc:
+                is_last_attempt = attempt == self.max_retries
+                if exc.code not in TRANSIENT_HTTP_STATUS_CODES or is_last_attempt:
+                    raise
+                self._sleep(self.retry_base_seconds * (2**attempt))
+        raise RuntimeError("Fluxo de novas tentativas encerrado sem resposta.")
 
     def classify(
         self,
@@ -140,16 +213,81 @@ class GeminiLLMClassifier:
                 "maxOutputTokens": 32,
             },
         }
-        data = self._http_post_json(url, payload, headers, self.timeout_seconds)
-        candidates = data.get("candidates")
-        if not isinstance(candidates, list) or not candidates:
-            return None
-        content = candidates[0].get("content") if isinstance(candidates[0], dict) else None
-        parts = content.get("parts") if isinstance(content, dict) else None
-        if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
-            return None
-        text = parts[0].get("text")
-        return text.strip() if isinstance(text, str) else None
+        data = self._post_with_retry(url, payload, headers)
+        return _extract_gemini_text(data)
+
+    def classify_batch(
+        self,
+        descriptions: Sequence[str],
+        categories: Sequence[str],
+        *,
+        temperature: float = DEFAULT_LLM_TEMPERATURE,
+    ) -> dict[str, str | None]:
+        """Classifica várias descrições em uma única requisição (resposta JSON).
+
+        Reduz o consumo da cota gratuita, limitada em requisições por minuto/dia.
+        A categoria é restrita à lista fechada via ``responseSchema`` (enum).
+        """
+        if not descriptions:
+            return {}
+
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        headers = {"x-goog-api-key": self.api_key}
+        payload: dict[str, Any] = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": build_batch_classification_prompt(
+                                descriptions, categories
+                            )
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": 64 + 32 * len(descriptions),
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "id": {"type": "INTEGER"},
+                            "category": {"type": "STRING", "enum": list(categories)},
+                        },
+                        "required": ["id", "category"],
+                    },
+                },
+            },
+        }
+        data = self._post_with_retry(url, payload, headers)
+        text = _extract_gemini_text(data)
+        if text is None:
+            return {}
+
+        try:
+            items = json.loads(text)
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(items, list):
+            return {}
+
+        answers: dict[str, str | None] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_id = item.get("id")
+            category = item.get("category")
+            if (
+                isinstance(item_id, int)
+                and not isinstance(item_id, bool)
+                and 1 <= item_id <= len(descriptions)
+                and isinstance(category, str)
+            ):
+                answers.setdefault(descriptions[item_id - 1], category)
+        return answers
 
 
 def parse_dotenv_file(env_path: str | Path = ".env") -> dict[str, str]:

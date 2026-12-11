@@ -151,3 +151,46 @@ class TestFastApiEndpoints:
 
         assert resp.status_code == 400
         assert "mês" in resp.json()["detail"].lower()
+
+
+class TestRecategorizeEndpoint:
+    """Reclassificação das transações já armazenadas com as regras atuais."""
+
+    def test_recategorize_applies_current_rules_to_stored_rows(
+        self, tmp_path: Path
+    ) -> None:
+        client = _create_test_client(tmp_path)
+        assert client.post("/api/transactions/recategorize").json() == {
+            "total_transactions": 0,
+            "changed_transactions": 0,
+        }
+
+        csv_content = (
+            "Data,Valor,Identificador,Descrição\n"
+            "05/03/2026,-1500.00,id-fatura,Pagamento de fatura\n"
+            "06/03/2026,-50.00,id-pix-pessoa,Transferência enviada pelo Pix - "
+            "Fulano de Tal - •••.123.456-•• - MERCADO PAGO IP LTDA. (0323) "
+            "Agência: 1 Conta: 1234567-8\n"
+        )
+        client.post(
+            "/api/transactions/import",
+            files=[("files", ("extrato.csv", csv_content.encode(), "text/csv"))],
+        )
+
+        # Simula categorias antigas (gravadas antes das regras atuais)
+        from src.storage.sqlite import load_transactions, save_transactions
+
+        db_path = tmp_path / "api_test.db"
+        stale = load_transactions(db_path)
+        stale["category"] = "Outros"
+        save_transactions(stale, db_path, overwrite_categories=True)
+
+        response = client.post("/api/transactions/recategorize")
+        assert response.status_code == 200
+        assert response.json() == {"total_transactions": 2, "changed_transactions": 2}
+
+        final = load_transactions(db_path)
+        assert dict(zip(final["identifier"], final["category"])) == {
+            "id-fatura": "Fatura do cartão",
+            "id-pix-pessoa": "Transferências",
+        }

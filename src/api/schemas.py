@@ -31,6 +31,13 @@ class ImportCsvResponse(BaseModel):
     available_months: list[AvailableMonthItem]
 
 
+class RecategorizeResponse(BaseModel):
+    """Resumo da reclassificação de todas as transações já armazenadas."""
+
+    total_transactions: int
+    changed_transactions: int
+
+
 class CategoryExpenseItem(BaseModel):
     """Gasto líquido agregado de uma categoria dentro do mês selecionado."""
 

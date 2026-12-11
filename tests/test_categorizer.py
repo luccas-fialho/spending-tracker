@@ -8,7 +8,11 @@ import pandas as pd
 import pytest
 
 from src.categorizer.hybrid import build_allowed_categories, categorize_transactions
-from src.categorizer.llm import LLMClassifier, classify_with_llm_fallback
+from src.categorizer.llm import (
+    LLMClassifier,
+    classify_many_with_llm_fallback,
+    classify_with_llm_fallback,
+)
 from src.categorizer.rules import (
     FALLBACK_CATEGORY,
     compile_rules,
@@ -514,4 +518,143 @@ class TestCategorizeTransactionsDataFrame:
             "id-uber-1": "Transporte",
             "id-cafe-1": "Alimentação",
             "id-livro-1": "Educação",
+        }
+
+
+class SpyBatchLLMClassifier(SpyLLMClassifier):
+    """Spy com suporte ao modo lote do contrato (``classify_batch``)."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.batch_calls: list[tuple[str, ...]] = []
+
+    def classify_batch(
+        self,
+        descriptions: Sequence[str],
+        categories: Sequence[str],
+        *,
+        temperature: float = 0.0,
+    ) -> dict[str, str | None]:
+        self.batch_calls.append(tuple(descriptions))
+        if self.error_to_raise is not None:
+            raise self.error_to_raise
+        return {
+            description: self.responses.get(description, self.default_response)
+            for description in descriptions
+        }
+
+
+def _nubank_df(descriptions: list[str]) -> pd.DataFrame:
+    """Monta DataFrame padronizado fictício com uma transação por descrição."""
+    return parse_nubank_dataframe(
+        pd.DataFrame(
+            {
+                "Data": ["01/03/2026"] * len(descriptions),
+                "Valor": ["-10.00"] * len(descriptions),
+                "Identificador": [f"id-{i}" for i in range(len(descriptions))],
+                "Descrição": descriptions,
+            }
+        )
+    )
+
+
+class TestCounterpartyAwareCategorization:
+    """Regras aplicadas só à contraparte, transferências estruturais e lote LLM."""
+
+    PIX_PERSON = (
+        "Transferência enviada pelo Pix - Fulano de Tal - •••.123.456-•• - "
+        "MERCADO PAGO IP LTDA. (0323) Agência: 1 Conta: 1234567-8"
+    )
+    PIX_COMPANY_VIA_MERCADO_PAGO = (
+        "Transferência enviada pelo Pix - LOJA DE SUPLEMENTOS FICTICIA - "
+        "12.345.678/0001-90 - MERCADO PAGO IP LTDA. (0323) Agência: 1 Conta: 2-0"
+    )
+
+    def test_person_pix_goes_to_transfers_without_rules_or_llm(self) -> None:
+        spy = SpyLLMClassifier(default_response="Alimentação")
+        result = categorize_transactions(
+            _nubank_df([self.PIX_PERSON]),
+            {"Alimentação": ["mercado"]},
+            llm_classifier=spy,
+        )
+        assert result["category"].tolist() == ["Transferências"]
+        assert spy.calls == []
+
+    def test_bank_name_in_pix_does_not_trigger_rules(self) -> None:
+        spy = SpyLLMClassifier(default_response="Saúde")
+        result = categorize_transactions(
+            _nubank_df([self.PIX_COMPANY_VIA_MERCADO_PAGO]),
+            {"Alimentação": ["mercado"], "Saúde": ["farmacia"]},
+            llm_classifier=spy,
+        )
+        assert result["category"].tolist() == ["Saúde"]
+        # Só o nome da contraparte vai ao LLM (sem CNPJ, banco, agência e conta)
+        assert [call[0] for call in spy.calls] == ["LOJA DE SUPLEMENTOS FICTICIA"]
+
+    def test_debit_purchases_from_same_chain_share_one_llm_answer(self) -> None:
+        spy = SpyBatchLLMClassifier(default_response="Compras")
+        result = categorize_transactions(
+            _nubank_df(
+                [
+                    "Compra no débito - LOJA EXEMPLO 71",
+                    "Compra no débito - LOJA EXEMPLO 169",
+                ]
+            ),
+            {"Alimentação": ["ifood"], "Compras": ["shopee"]},
+            llm_classifier=spy,
+        )
+        assert result["category"].tolist() == ["Compras", "Compras"]
+        assert spy.batch_calls == [("LOJA EXEMPLO",)]
+        assert spy.calls == []
+
+    def test_batch_failure_and_invalid_answers_fall_back_to_outros(self) -> None:
+        failing = SpyBatchLLMClassifier(error_to_raise=RuntimeError("Cota excedida"))
+        result = categorize_transactions(
+            _nubank_df(["Bistrô Fictício", "Pagamento de fatura"]),
+            {"Fatura do cartão": ["pagamento de fatura"]},
+            llm_classifier=failing,
+        )
+        assert result["category"].tolist() == ["Outros", "Fatura do cartão"]
+
+        invalid = SpyBatchLLMClassifier(default_response="Categoria Inventada")
+        result_invalid = categorize_transactions(
+            _nubank_df(["Bistrô Fictício"]),
+            {"Alimentação": ["ifood"]},
+            llm_classifier=invalid,
+        )
+        assert result_invalid["category"].tolist() == ["Outros"]
+
+
+class TestClassifyManyWithLlmFallback:
+    """Divisão em lotes e validação da resposta em modo lote."""
+
+    def test_splits_unique_descriptions_into_chunks(self) -> None:
+        spy = SpyBatchLLMClassifier(default_response="Lazer")
+        answers = classify_many_with_llm_fallback(
+            ["A", "B", "A", "C", "  "],
+            ("Lazer", "Outros"),
+            llm_classifier=spy,
+            batch_size=2,
+        )
+        assert answers == {"A": "Lazer", "B": "Lazer", "C": "Lazer"}
+        assert spy.batch_calls == [("A", "B"), ("C",)]
+
+    def test_missing_items_in_batch_answer_become_outros(self) -> None:
+        class PartialBatch:
+            def classify(self, description, categories, *, temperature=0.0):
+                return None
+
+            def classify_batch(self, descriptions, categories, *, temperature=0.0):
+                return {"A": "lazer"}
+
+        answers = classify_many_with_llm_fallback(
+            ["A", "B"],
+            ("Lazer", "Outros"),
+            llm_classifier=PartialBatch(),
+        )
+        assert answers == {"A": "Lazer", "B": "Outros"}
+
+    def test_without_llm_returns_outros_for_all(self) -> None:
+        assert classify_many_with_llm_fallback(["A"], ("Lazer",), None) == {
+            "A": "Outros"
         }

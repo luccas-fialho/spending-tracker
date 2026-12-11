@@ -6,12 +6,14 @@ import { PlotlyChart } from "./components/PlotlyChart";
 import {
   fetchAvailableMonths,
   fetchMonthlyDashboard,
+  recategorizeTransactions,
   uploadNubankCsvFiles,
 } from "./services/apiClient";
 import type {
   AvailableMonthItem,
   ImportCsvResponse,
   MonthlyDashboardResponse,
+  RecategorizeResponse,
 } from "./types/api";
 
 const ALL_CATEGORIES_FILTER = "TODAS";
@@ -29,6 +31,9 @@ export function App() {
   );
   const [isLoadingDashboard, setIsLoadingDashboard] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [isRecategorizing, setIsRecategorizing] = useState<boolean>(false);
+  const [lastRecategorizeResult, setLastRecategorizeResult] =
+    useState<RecategorizeResponse | null>(null);
   const [lastImportResult, setLastImportResult] =
     useState<ImportCsvResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -122,6 +127,29 @@ export function App() {
     }
   };
 
+  const handleRecategorize = async () => {
+    setIsRecategorizing(true);
+    setErrorMessage(null);
+    try {
+      const result = await recategorizeTransactions();
+      setLastRecategorizeResult(result);
+      const current = availableMonths.find(
+        (item) => item.month_label === selectedMonthKey,
+      );
+      if (current) {
+        await loadMonthData(current.year, current.month);
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Falha ao reclassificar as transações.",
+      );
+    } finally {
+      setIsRecategorizing(false);
+    }
+  };
+
   const transactionCategories = useMemo(() => {
     if (!dashboard) {
       return [];
@@ -197,6 +225,9 @@ export function App() {
           lastImportResult={lastImportResult}
           errorMessage={errorMessage}
           onUploadFiles={handleUploadFiles}
+          isRecategorizing={isRecategorizing}
+          lastRecategorizeResult={lastRecategorizeResult}
+          onRecategorize={handleRecategorize}
         />
 
         {availableMonths.length === 0 && !isLoadingDashboard && (

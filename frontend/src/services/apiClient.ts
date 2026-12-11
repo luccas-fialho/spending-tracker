@@ -4,6 +4,7 @@ import type {
   AvailableMonthItem,
   ImportCsvResponse,
   MonthlyDashboardResponse,
+  RecategorizeResponse,
 } from "../types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -37,6 +38,16 @@ export async function fetchMonthlyDashboard(
     throw new Error(await parseApiError(response));
   }
   return (await response.json()) as MonthlyDashboardResponse;
+}
+
+export async function recategorizeTransactions(): Promise<RecategorizeResponse> {
+  const response = await fetch(`${API_BASE}/api/transactions/recategorize`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(await parseApiError(response));
+  }
+  return (await response.json()) as RecategorizeResponse;
 }
 
 export async function uploadNubankCsvFiles(

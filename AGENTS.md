@@ -50,6 +50,7 @@ organizador-de-gastos/
 │   │   └── schemas.py  # contratos Pydantic de resposta
 │   ├── categorizer/
 │   │   ├── adapters.py # adaptadores HTTP opcionais (Ollama/Gemini) e leitura .env
+│   │   ├── description.py # contraparte do Pix/débito e detecção de pessoa física
 │   │   ├── rules.py    # normalização, busca por palavra inteira e especificidade
 │   │   ├── llm.py      # contrato desacoplado de LLM e fallback seguro
 │   │   └── hybrid.py   # pipeline puro DataFrame -> DataFrame de categorização
@@ -72,6 +73,7 @@ organizador-de-gastos/
 │   ├── test_api.py
 │   ├── test_categorizer.py
 │   ├── test_charts.py
+│   ├── test_description.py
 │   ├── test_llm_adapters.py
 │   ├── test_nubank.py
 │   └── test_sqlite.py
@@ -100,10 +102,13 @@ Ajustar esta seção conforme a estrutura real evoluir.
   - `category` (`str`): categoria atribuída à transação.
 
 - **Persistência**: SQLite local (`sqlite3` da biblioteca padrão), atuando exclusivamente como camada de armazenamento (carrega/salva `DataFrame`; agregação e lógica de negócio seguem em `pandas`). `identifier` é a `PRIMARY KEY` para deduplicação e para evitar reprocessar transações já categorizadas pelo LLM.
-- **Categorização**: abordagem híbrida — (1) regras em arquivo JSON externo com normalização de texto (minúsculas, remoção de acentos, substituição de caracteres especiais por espaço) e busca por palavra(s) inteira(s) (`\b`), com prioridade para regra mais específica/longa; em empate exato de especificidade entre categorias diferentes, cai em `"Outros"` (sem depender da ordem do JSON e sem gastar chamada de LLM); (2) fallback via contrato/interface desacoplada de LLM (permite rodar local, API gratuita ou modo sem LLM), passando lista fechada de categorias e `temperature=0`; (3) fallback final `"Outros"` para transações não classificáveis, respostas inválidas do LLM ou LLM indisponível.
+- **Categorização**: abordagem híbrida — (0) leitura da contraparte: em descrições `TIPO - CONTRAPARTE - DOCUMENTO - BANCO...` (Pix, TED, débito, boleto) só o nome da contraparte, sem números soltos, é classificado; Pix/TED de/para pessoa física (CPF mascarado `•••.xxx.xxx-••`) vai direto para `"Transferências"`, sem regras nem LLM (nomes de pessoas não saem da máquina); (1) regras em arquivo JSON externo com normalização de texto (minúsculas, remoção de acentos, substituição de caracteres especiais por espaço) e busca por palavra(s) inteira(s) (`\b`), com prioridade para regra mais específica/longa; em empate exato de especificidade entre categorias diferentes, cai em `"Outros"` (sem depender da ordem do JSON e sem gastar chamada de LLM); (2) fallback via contrato/interface desacoplada de LLM (permite rodar local, API gratuita ou modo sem LLM), passando lista fechada de categorias e `temperature=0`; (3) fallback final `"Outros"` para transações não classificáveis, respostas inválidas do LLM ou LLM indisponível.
 
 - **Visualização e Interface**: `plotly` no Python serializado em JSON para renderização interativa com `plotly.js-dist-min` no frontend; backend REST em **FastAPI** e frontend SPA em **React + TypeScript + Vite + Tailwind CSS**.
 - **Adaptadores de LLM**: desativado por padrão (`LLM_PROVIDER=none`), com suporte opcional configurável via `.env` para **Ollama local** ou **Google Gemini REST API** usando apenas HTTP da biblioteca padrão (`urllib.request`), respeitando o contrato `LLMClassifier` com `temperature=0` e fallback `"Outros"`.
+- **Gemini apenas na cota gratuita**: modelo padrão `gemini-3.5-flash-lite` (gratuito na API). O adaptador implementa o contrato opcional `BatchLLMClassifier` (`classify_batch`): uma requisição por lote de até 50 contrapartes distintas, resposta JSON com `enum` fechado de categorias, para caber nos limites de requisições do plano gratuito. Erros transitórios (429/500/503) são repetidos até 3 vezes com espera exponencial (5s, 10s, 20s) antes do fallback `"Outros"`.
+- **Reclassificação**: `POST /api/transactions/recategorize` (botão "Reclassificar tudo" no frontend) reaplica regras atuais e LLM a todas as transações salvas, sobrescrevendo categorias.
+- **Categorias estruturais**: `"Fatura do cartão"` (pagamento da fatura, cujo detalhamento exige o CSV da fatura, ainda não suportado), `"Transferências"` (pessoa física e `Crédito em conta`) e `"Outros"` para intermediadores de pagamento que escondem a loja real (ex.: `mercado pago`).
 
 ## Decisões em aberto
 

@@ -1,13 +1,16 @@
 // Painel de upload e arraste de um ou múltiplos arquivos CSV do Nubank.
 
 import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
-import type { ImportCsvResponse } from "../types/api";
+import type { ImportCsvResponse, RecategorizeResponse } from "../types/api";
 
 interface CsvUploadPanelProps {
   isUploading: boolean;
   lastImportResult: ImportCsvResponse | null;
   errorMessage: string | null;
   onUploadFiles: (files: File[]) => Promise<void>;
+  isRecategorizing: boolean;
+  lastRecategorizeResult: RecategorizeResponse | null;
+  onRecategorize: () => Promise<void>;
 }
 
 export function CsvUploadPanel({
@@ -15,7 +18,11 @@ export function CsvUploadPanel({
   lastImportResult,
   errorMessage,
   onUploadFiles,
+  isRecategorizing,
+  lastRecategorizeResult,
+  onRecategorize,
 }: CsvUploadPanelProps) {
+  const isBusy = isUploading || isRecategorizing;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -37,7 +44,7 @@ export function CsvUploadPanel({
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setIsDragging(false);
-    if (!isUploading) {
+    if (!isBusy) {
       handleFileList(event.dataTransfer.files);
     }
   };
@@ -70,7 +77,16 @@ export function CsvUploadPanel({
           </p>
         </div>
 
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void onRecategorize()}
+            title="Reaplica as regras atuais (e o LLM, se configurado) a todas as transações salvas"
+            className="cursor-pointer rounded-xl border border-violet-300 bg-white px-5 py-2.5 text-sm font-semibold text-violet-700 shadow-sm transition hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isRecategorizing ? "Reclassificando..." : "Reclassificar tudo"}
+          </button>
           <input
             ref={fileInputRef}
             type="file"
@@ -81,7 +97,7 @@ export function CsvUploadPanel({
           />
           <button
             type="button"
-            disabled={isUploading}
+            disabled={isBusy}
             onClick={() => fileInputRef.current?.click()}
             className="cursor-pointer rounded-xl bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -97,6 +113,15 @@ export function CsvUploadPanel({
           {lastImportResult.transactions_parsed} transação(ões) lida(s) e{" "}
           {lastImportResult.new_records_saved} nova(s) salva(s) (total no banco:{" "}
           {lastImportResult.total_stored_transactions}).
+        </div>
+      )}
+
+      {lastRecategorizeResult && (
+        <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
+          <strong>Reclassificação concluída:</strong>{" "}
+          {lastRecategorizeResult.changed_transactions} de{" "}
+          {lastRecategorizeResult.total_transactions} transação(ões) mudaram de
+          categoria.
         </div>
       )}
 
