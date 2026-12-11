@@ -11,8 +11,11 @@ import pandas as pd
 
 from src.analytics.monthly import (
     aggregate_monthly_expenses_by_category,
+    compute_daily_cumulative_expense,
+    compute_monthly_cash_flow,
     extract_available_months,
     filter_transactions_by_month,
+    previous_year_month,
     validate_year_month,
 )
 from src.api.schemas import (
@@ -20,6 +23,7 @@ from src.api.schemas import (
     CategoryExpenseItem,
     HealthResponse,
     ImportCsvResponse,
+    MonthComparison,
     MonthlyDashboardResponse,
     RecategorizeResponse,
     TransactionItem,
@@ -28,12 +32,12 @@ from src.categorizer.adapters import (
     create_llm_classifier_from_env,
     resolve_runtime_settings,
 )
+from src.categorizer.description import describe_for_display
 from src.categorizer.hybrid import categorize_transactions
 from src.categorizer.llm import LLMClassifier
 from src.categorizer.rules import FALLBACK_CATEGORY, load_rules_from_json
 from src.charts.monthly import (
-    create_monthly_category_bar_chart,
-    create_monthly_category_donut_chart,
+    create_monthly_pace_chart,
     format_cents_as_brl,
     format_month_reference,
 )
@@ -114,6 +118,13 @@ def _format_percentage_label(part_cents: int, total_cents: int) -> str:
         rounding=ROUND_HALF_UP,
     )
     return f"{str(percentage).replace('.', ',')}%"
+
+
+def _share_basis_points(part_cents: int, total_cents: int) -> int:
+    """Participação em centésimos de ponto percentual (0 a 10000), só inteiros."""
+    if total_cents <= 0:
+        return 0
+    return (part_cents * 10000 + total_cents // 2) // total_cents
 
 
 def create_app(settings: AppSettings | None = None) -> FastAPI:
@@ -260,6 +271,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                 formatted_net_expense=format_cents_as_brl(int(cents)),
                 transaction_count=int(count),
                 percentage_label=_format_percentage_label(int(cents), total_cents),
+                share_basis_points=_share_basis_points(int(cents), total_cents),
             )
             for cat, cents, count in zip(
                 summary_df["category"],
@@ -282,22 +294,51 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                 value_in_cents=int(cents),
                 formatted_value=format_cents_as_brl(int(cents)),
                 description=str(description),
+                title=display.title,
+                kind_label=display.kind_label,
                 category=str(category).strip() or FALLBACK_CATEGORY,
             )
-            for identifier, tx_date, cents, description, category in zip(
+            for identifier, tx_date, cents, description, category, display in zip(
                 sorted_tx["identifier"],
                 sorted_tx["transaction_date"],
                 sorted_tx["value_in_cents"],
                 sorted_tx["description"],
                 sorted_tx["category"],
+                [describe_for_display(str(d)) for d in sorted_tx["description"]],
             )
         ]
 
-        bar_fig = create_monthly_category_bar_chart(summary_df, year=year, month=month)
-        donut_fig = create_monthly_category_donut_chart(
-            summary_df,
+        inflow_cents, outflow_cents = compute_monthly_cash_flow(stored_df, year, month)
+        balance_cents = inflow_cents - outflow_cents
+
+        prev_year, prev_month = previous_year_month(year, month)
+        previous_summary = aggregate_monthly_expenses_by_category(
+            stored_df, year=prev_year, month=prev_month
+        )
+        previous_has_data = not filter_transactions_by_month(
+            stored_df, prev_year, prev_month
+        ).empty
+        comparison: MonthComparison | None = None
+        if previous_has_data:
+            previous_total = int(previous_summary["net_expense_in_cents"].sum())
+            difference = total_cents - previous_total
+            comparison = MonthComparison(
+                display_label=format_month_reference(prev_year, prev_month),
+                total_net_expense_in_cents=previous_total,
+                formatted_total_net_expense=format_cents_as_brl(previous_total),
+                difference_in_cents=difference,
+                formatted_difference=format_cents_as_brl(abs(difference)),
+            )
+
+        pace_fig = create_monthly_pace_chart(
+            compute_daily_cumulative_expense(stored_df, year, month),
             year=year,
             month=month,
+            previous_df=(
+                compute_daily_cumulative_expense(stored_df, prev_year, prev_month)
+                if previous_has_data
+                else None
+            ),
         )
 
         return MonthlyDashboardResponse(
@@ -307,10 +348,16 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             display_label=format_month_reference(year, month),
             total_net_expense_in_cents=total_cents,
             formatted_total_net_expense=format_cents_as_brl(total_cents),
+            total_inflow_in_cents=inflow_cents,
+            formatted_total_inflow=format_cents_as_brl(inflow_cents),
+            total_outflow_in_cents=outflow_cents,
+            formatted_total_outflow=format_cents_as_brl(outflow_cents),
+            balance_in_cents=balance_cents,
+            formatted_balance=format_cents_as_brl(balance_cents),
+            comparison=comparison,
             categories=category_items,
             transactions=transaction_items,
-            bar_chart=json.loads(bar_fig.to_json()),
-            donut_chart=json.loads(donut_fig.to_json()),
+            pace_chart=json.loads(pace_fig.to_json()),
         )
 
     return api

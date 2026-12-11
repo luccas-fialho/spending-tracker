@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from src.analytics.monthly import (
-    validate_category_summary_dataframe,
+    DAILY_CUMULATIVE_COLUMNS,
     validate_year_month,
 )
 
@@ -25,18 +25,13 @@ PT_BR_MONTH_NAMES: dict[int, str] = {
     12: "Dezembro",
 }
 
-_CHART_PALETTE: tuple[str, ...] = (
-    "#6C2BD9",
-    "#2563EB",
-    "#0D9488",
-    "#D97706",
-    "#E11D48",
-    "#4F46E5",
-    "#059669",
-    "#9333EA",
-    "#EA580C",
-    "#475569",
-)
+# Cores validadas (contraste >= 3:1 e separação para daltonismo): o mês
+# selecionado em destaque e o mês anterior em cinza de contexto.
+PACE_CURRENT_COLOR = "#1A5FB4"
+PACE_PREVIOUS_COLOR = "#878F8A"
+_INK_SECONDARY = "#56645C"
+_GRIDLINE = "#E3E8E4"
+_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
 
 
 def format_cents_as_brl(value_in_cents: int) -> str:
@@ -82,157 +77,129 @@ def _compute_brl_axis_ticks(
     return tick_vals, tick_texts
 
 
-def _build_empty_monthly_figure(title: str) -> go.Figure:
-    """Cria uma figura Plotly limpa informando ausência de gastos no mês."""
-    fig = go.Figure()
-    fig.update_layout(
-        title={"text": title, "x": 0.5, "xanchor": "center"},
-        template="plotly_white",
-        xaxis={"visible": False},
-        yaxis={"visible": False},
-        annotations=[
-            {
-                "text": "Nenhum gasto líquido registrado neste mês.",
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0.5,
-                "y": 0.5,
-                "showarrow": False,
-                "font": {"size": 15, "color": "#64748B"},
-            }
-        ],
+def _validate_daily_cumulative_dataframe(daily_df: pd.DataFrame) -> None:
+    """Valida o contrato da série diária acumulada (colunas e inteiros)."""
+    missing = [col for col in DAILY_CUMULATIVE_COLUMNS if col not in daily_df.columns]
+    if missing:
+        raise ValueError(
+            f"Colunas obrigatórias da série diária ausentes: {', '.join(missing)}"
+        )
+    for column in DAILY_CUMULATIVE_COLUMNS:
+        if daily_df.empty:
+            continue
+        if not pd.api.types.is_integer_dtype(
+            daily_df[column]
+        ) or pd.api.types.is_bool_dtype(daily_df[column]):
+            raise TypeError(f"A coluna '{column}' deve conter inteiros.")
+
+
+def _pace_trace(
+    daily_df: pd.DataFrame,
+    name: str,
+    color: str,
+    width: float,
+) -> go.Scatter:
+    """Cria a linha em degraus de uma série acumulada com dica em R$."""
+    days = [int(day) for day in daily_df["day"]]
+    cents = [int(value) for value in daily_df["cumulative_net_expense_in_cents"]]
+    return go.Scatter(
+        x=days,
+        y=cents,
+        name=name,
+        mode="lines",
+        line={"color": color, "width": width, "shape": "hv"},
+        customdata=[format_cents_as_brl(value) for value in cents],
+        hovertemplate=f"{name}, dia %{{x}}: %{{customdata}}<extra></extra>",
     )
-    return fig
 
 
-def create_monthly_category_bar_chart(
-    summary_df: pd.DataFrame,
+def create_monthly_pace_chart(
+    current_df: pd.DataFrame,
     year: int,
     month: int,
+    previous_df: pd.DataFrame | None = None,
 ) -> go.Figure:
-    """Gera gráfico interativo de barras com os gastos líquidos por categoria do mês."""
-    validate_category_summary_dataframe(summary_df)
-    month_ref = format_month_reference(year, month)
+    """Gera a linha do gasto acumulado no mês, comparada ao mês anterior.
 
-    if summary_df.empty:
-        return _build_empty_monthly_figure(
-            f"Gastos por Categoria — {month_ref} (Total: {format_cents_as_brl(0)})"
-        )
+    O mês selecionado aparece em destaque e o anterior em cinza, para mostrar
+    se o ritmo de gastos está acima ou abaixo do mês passado no mesmo dia.
+    """
+    validate_year_month(year, month)
+    _validate_daily_cumulative_dataframe(current_df)
+    if previous_df is not None:
+        _validate_daily_cumulative_dataframe(previous_df)
 
-    categories = [str(cat) for cat in summary_df["category"]]
-    cents_values = [int(cents) for cents in summary_df["net_expense_in_cents"]]
-    counts = [int(count) for count in summary_df["transaction_count"]]
-    brl_labels = [format_cents_as_brl(cents) for cents in cents_values]
-    total_brl = format_cents_as_brl(sum(cents_values))
+    current_name = PT_BR_MONTH_NAMES[month]
+    previous_month = 12 if month == 1 else month - 1
+    previous_name = PT_BR_MONTH_NAMES[previous_month]
 
-    tick_vals, tick_texts = _compute_brl_axis_ticks(max(cents_values))
-    bar_colors = [
-        _CHART_PALETTE[idx % len(_CHART_PALETTE)] for idx in range(len(categories))
-    ]
-    custom_data = list(zip(brl_labels, counts))
+    traces: list[go.Scatter] = []
+    max_cents = 0
+    if previous_df is not None and not previous_df.empty:
+        traces.append(_pace_trace(previous_df, previous_name, PACE_PREVIOUS_COLOR, 2))
+        max_cents = max(max_cents, int(previous_df.iloc[:, 1].max()))
+    if not current_df.empty:
+        traces.append(_pace_trace(current_df, current_name, PACE_CURRENT_COLOR, 2.5))
+        max_cents = max(max_cents, int(current_df.iloc[:, 1].max()))
 
-    fig = go.Figure(
-        data=[
-            go.Bar(
-                x=categories,
-                y=cents_values,
-                text=brl_labels,
-                textposition="outside",
-                cliponaxis=False,
-                marker={"color": bar_colors},
-                customdata=custom_data,
-                hovertemplate=(
-                    "<b>%{x}</b><br>"
-                    "Gasto líquido: %{customdata[0]}<br>"
-                    "Transações: %{customdata[1]}"
-                    "<extra></extra>"
-                ),
-            )
-        ]
-    )
-
+    fig = go.Figure(data=traces)
+    axis_font = {"family": _FONT_FAMILY, "size": 11, "color": _INK_SECONDARY}
     fig.update_layout(
-        title={
-            "text": f"Gastos por Categoria — {month_ref} (Total: {total_brl})",
-            "x": 0.5,
-            "xanchor": "center",
+        template="none",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=axis_font,
+        margin={"t": 8, "b": 28, "l": 4, "r": 4},
+        showlegend=False,
+        hovermode="closest",
+        dragmode=False,
+        hoverlabel={
+            "bgcolor": "#FFFFFF",
+            "bordercolor": _GRIDLINE,
+            "font": {"family": _FONT_FAMILY, "size": 13, "color": "#1B2620"},
         },
-        template="plotly_white",
-        xaxis={"title": "Categoria"},
-        yaxis={
-            "title": "Gasto líquido (R$)",
-            "tickmode": "array",
-            "tickvals": tick_vals,
-            "ticktext": tick_texts,
-            "range": [0, tick_vals[-1] * 115 // 100],
-        },
-        margin={"t": 70, "b": 60, "l": 80, "r": 40},
     )
-    return fig
+    fig.update_xaxes(
+        range=[0.5, 31.5],
+        tickvals=[1, 8, 15, 22, 29],
+        ticktext=["1", "8", "15", "22", "29"],
+        showgrid=False,
+        zeroline=False,
+        showline=True,
+        linecolor="#C7CFC9",
+        fixedrange=True,
+    )
 
-
-def create_monthly_category_donut_chart(
-    summary_df: pd.DataFrame,
-    year: int,
-    month: int,
-) -> go.Figure:
-    """Gera gráfico interativo de rosca com a distribuição percentual dos gastos do mês."""
-    validate_category_summary_dataframe(summary_df)
-    month_ref = format_month_reference(year, month)
-
-    if summary_df.empty:
-        return _build_empty_monthly_figure(
-            f"Distribuição de Gastos — {month_ref} (Total: {format_cents_as_brl(0)})"
+    if not traces:
+        fig.update_yaxes(visible=False, fixedrange=True)
+        fig.add_annotation(
+            text="Nenhum gasto neste mês.",
+            xref="paper",
+            yref="paper",
+            x=0.5,
+            y=0.5,
+            showarrow=False,
+            font={"size": 14, "color": _INK_SECONDARY},
         )
+        return fig
 
-    categories = [str(cat) for cat in summary_df["category"]]
-    cents_values = [int(cents) for cents in summary_df["net_expense_in_cents"]]
-    counts = [int(count) for count in summary_df["transaction_count"]]
-    brl_labels = [format_cents_as_brl(cents) for cents in cents_values]
-    total_brl = format_cents_as_brl(sum(cents_values))
-
-    slice_colors = [
-        _CHART_PALETTE[idx % len(_CHART_PALETTE)] for idx in range(len(categories))
+    # Escala justa ao maior valor, com folga para o rótulo da marca mais alta.
+    range_top = max(1, max_cents * 112 // 100)
+    tick_vals, _ = _compute_brl_axis_ticks(max_cents, target_steps=3)
+    visible_ticks = [value for value in tick_vals[1:] if value <= max_cents]
+    # Marcas redondas dispensam os centavos ("R$ 2.000" em vez de "R$ 2.000,00").
+    tick_texts = [
+        format_cents_as_brl(value).removesuffix(",00") for value in visible_ticks
     ]
-    custom_data = list(zip(brl_labels, counts))
-
-    fig = go.Figure(
-        data=[
-            go.Pie(
-                labels=categories,
-                values=cents_values,
-                hole=0.45,
-                sort=False,
-                marker={"colors": slice_colors},
-                textinfo="label+percent",
-                customdata=custom_data,
-                hovertemplate=(
-                    "<b>%{label}</b><br>"
-                    "Gasto líquido: %{customdata[0]}<br>"
-                    "Participação: %{percent}<br>"
-                    "Transações: %{customdata[1]}"
-                    "<extra></extra>"
-                ),
-            )
-        ]
-    )
-
-    fig.update_layout(
-        title={
-            "text": f"Distribuição de Gastos — {month_ref}",
-            "x": 0.5,
-            "xanchor": "center",
-        },
-        template="plotly_white",
-        annotations=[
-            {
-                "text": f"Total<br><b>{total_brl}</b>",
-                "x": 0.5,
-                "y": 0.5,
-                "font": {"size": 14},
-                "showarrow": False,
-            }
-        ],
-        margin={"t": 70, "b": 50, "l": 40, "r": 40},
+    fig.update_yaxes(
+        tickmode="array",
+        tickvals=visible_ticks,
+        ticktext=tick_texts,
+        ticklabelposition="inside top",
+        range=[0, range_top],
+        showgrid=True,
+        gridcolor=_GRIDLINE,
+        zeroline=False,
+        fixedrange=True,
     )
     return fig

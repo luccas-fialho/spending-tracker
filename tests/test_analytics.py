@@ -7,8 +7,11 @@ from src.analytics.monthly import (
     AVAILABLE_MONTHS_COLUMNS,
     CATEGORY_SUMMARY_COLUMNS,
     aggregate_monthly_expenses_by_category,
+    compute_daily_cumulative_expense,
+    compute_monthly_cash_flow,
     extract_available_months,
     filter_transactions_by_month,
+    previous_year_month,
     validate_category_summary_dataframe,
 )
 from src.schema import STANDARD_COLUMNS, create_empty_transactions_dataframe
@@ -249,3 +252,50 @@ class TestAggregateMonthlyExpensesByCategory:
         )
         with pytest.raises(ValueError, match="positivos"):
             validate_category_summary_dataframe(negative_summary)
+
+
+class TestDailyCumulativeAndCashFlow:
+    """Série acumulada diária, entradas/saídas e mês anterior."""
+
+    def test_cumulative_series_ends_at_monthly_total_and_fills_gaps(self) -> None:
+        df = _sample_multi_month_transactions()
+        daily = compute_daily_cumulative_expense(df, year=2026, month=3)
+        summary = aggregate_monthly_expenses_by_category(df, year=2026, month=3)
+
+        assert daily["day"].tolist() == list(range(1, 29))
+        assert daily["cumulative_net_expense_in_cents"].dtype == "int64"
+        # Receita (saldo positivo) e Compras (líquido zero) ficam de fora
+        assert int(daily["cumulative_net_expense_in_cents"].iloc[-1]) == int(
+            summary["net_expense_in_cents"].sum()
+        )
+        by_day = dict(zip(daily["day"], daily["cumulative_net_expense_in_cents"]))
+        assert by_day[1] == 0
+        assert by_day[5] == 5000
+        assert by_day[9] == 5000  # dia sem movimento repete o acumulado
+        assert by_day[11] == 23500  # estorno abate o acumulado
+
+    def test_empty_month_returns_empty_series(self) -> None:
+        daily = compute_daily_cumulative_expense(
+            _sample_multi_month_transactions(), year=2026, month=7
+        )
+        assert daily.empty
+        assert list(daily.columns) == ["day", "cumulative_net_expense_in_cents"]
+
+    def test_cash_flow_sums_raw_inflow_and_outflow(self) -> None:
+        inflow, outflow = compute_monthly_cash_flow(
+            _sample_multi_month_transactions(), year=2026, month=3
+        )
+        assert inflow == 500000 + 1500 + 10000
+        assert outflow == 5000 + 20000 + 4590 + 10000 + 1999
+        assert compute_monthly_cash_flow(
+            _sample_multi_month_transactions(), year=2026, month=7
+        ) == (0, 0)
+
+    @pytest.mark.parametrize(
+        ("year", "month", "expected"),
+        [(2026, 3, (2026, 2)), (2026, 1, (2025, 12))],
+    )
+    def test_previous_year_month(
+        self, year: int, month: int, expected: tuple[int, int]
+    ) -> None:
+        assert previous_year_month(year, month) == expected

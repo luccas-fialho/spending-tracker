@@ -1,4 +1,5 @@
-// Componente React para renderização responsiva de figuras Plotly vindas do backend.
+// Renderiza figuras Plotly vindas do backend, sem barra de ferramentas e sem zoom
+// acidental no toque (a figura já chega com eixos fixos).
 
 import Plotly from "plotly.js-dist-min";
 import { useEffect, useRef } from "react";
@@ -7,9 +8,14 @@ import type { PlotlyFigurePayload } from "../types/api";
 interface PlotlyChartProps {
   figure: PlotlyFigurePayload;
   heightPx?: number;
+  ariaLabel: string;
 }
 
-export function PlotlyChart({ figure, heightPx = 380 }: PlotlyChartProps) {
+export function PlotlyChart({
+  figure,
+  heightPx = 200,
+  ariaLabel,
+}: PlotlyChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -26,7 +32,8 @@ export function PlotlyChart({ figure, heightPx = 380 }: PlotlyChartProps) {
 
     void Plotly.react(element, figure.data ?? [], mergedLayout, {
       responsive: true,
-      displaylogo: false,
+      displayModeBar: false,
+      scrollZoom: false,
     });
 
     const observer = new ResizeObserver(() => {
@@ -40,5 +47,13 @@ export function PlotlyChart({ figure, heightPx = 380 }: PlotlyChartProps) {
     };
   }, [figure, heightPx]);
 
-  return <div ref={containerRef} className="w-full" />;
+  return (
+    <div
+      ref={containerRef}
+      role="img"
+      aria-label={ariaLabel}
+      className="w-full"
+      style={{ minHeight: heightPx }}
+    />
+  );
 }

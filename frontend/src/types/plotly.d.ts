@@ -5,6 +5,7 @@ declare module "plotly.js-dist-min" {
     responsive?: boolean;
     displaylogo?: boolean;
     displayModeBar?: boolean | "hover";
+    scrollZoom?: boolean;
     locale?: string;
   }
 

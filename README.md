@@ -11,9 +11,9 @@ Aplicação fullstack em **Python + React/TypeScript** para organizar finanças 
    - **Leitura da contraparte**: em Pix, TED, compras no débito e boletos, só o nome de quem recebeu/enviou é classificado (banco, agência, conta e documento são descartados). Pix de/para **pessoa física** (CPF mascarado) vai direto para `"Transferências"`, sem regras nem LLM — nomes de pessoas nunca saem da máquina.
    - **Regras em JSON externo** (`config/categories.json`): normalização Unicode (minúsculas, remoção de acentos e símbolos especiais) + busca por palavra(s) inteira(s) (`\b`) com prioridade para a regra mais específica.
    - **Fallback desacoplado via LLM (opcional)**: interface `LLMClassifier` com lista fechada de categorias e `temperature=0`, compatível com **Ollama local** ou **Google Gemini API** (modelo gratuito `gemini-3.5-flash-lite`, em lote: uma requisição para até 50 estabelecimentos) via `.env` (desativado por padrão, sem exigir chave externa).
-   - **Reclassificação**: o botão "Reclassificar tudo" (`POST /api/transactions/recategorize`) reaplica as regras atuais e o LLM a todas as transações salvas.
+   - **Reclassificação**: o botão "Atualizar categorias" (`POST /api/transactions/recategorize`) reaplica as regras atuais e o LLM a todas as transações salvas.
    - **Fallback final seguro**: transações não identificadas, empates exatos entre categorias distintas ou falhas/indisponibilidade do LLM caem automaticamente em `"Outros"` — ou em `"Pix"`, quando a transação não identificada foi feita via Pix.
-3. **Painel e gráficos do mês**: seleção de mês de referência, indicadores de gasto líquido, gráficos interativos de barras e rosca (Plotly), filtro rápido por categoria e tabela detalhada de movimentações.
+3. **Painel do mês (mobile-first)**: gasto do mês com comparação ao mês anterior, entradas, saídas e saldo da conta, linha do gasto acumulado dia a dia contra o mês anterior (Plotly), categorias em barras ordenadas que filtram a lista ao toque e movimentações agrupadas por dia, com nome legível da contraparte.
 
 ---
 

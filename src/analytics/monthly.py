@@ -204,3 +204,82 @@ def aggregate_monthly_expenses_by_category(
         .reset_index(drop=True)
     )
     return sorted_summary
+
+
+DAILY_CUMULATIVE_COLUMNS: tuple[str, ...] = (
+    "day",
+    "cumulative_net_expense_in_cents",
+)
+
+
+def create_empty_daily_cumulative_dataframe() -> pd.DataFrame:
+    """Cria um DataFrame vazio para a evolução diária acumulada de gastos."""
+    return pd.DataFrame(
+        {
+            "day": pd.Series(dtype="int64"),
+            "cumulative_net_expense_in_cents": pd.Series(dtype="int64"),
+        }
+    )
+
+
+def compute_daily_cumulative_expense(
+    df: pd.DataFrame,
+    year: int,
+    month: int,
+) -> pd.DataFrame:
+    """Calcula o gasto líquido acumulado dia a dia dentro do mês.
+
+    Considera apenas as categorias que entram no resumo mensal (gasto líquido
+    positivo), de modo que o último ponto coincide com o total do mês. A série
+    vai do dia 1 até o último dia com transação, preenchendo dias sem movimento.
+    """
+    summary = aggregate_monthly_expenses_by_category(df, year=year, month=month)
+    if summary.empty:
+        return create_empty_daily_cumulative_dataframe()
+
+    month_df = filter_transactions_by_month(df, year=year, month=month)
+    categories = (
+        month_df["category"].astype("str").str.strip().replace("", FALLBACK_CATEGORY)
+    )
+    included = month_df.loc[categories.isin(set(summary["category"]))]
+
+    daily_net = (
+        included.groupby(included["transaction_date"].dt.day)["value_in_cents"]
+        .sum()
+        .astype("int64")
+    )
+    last_day = int(month_df["transaction_date"].dt.day.max())
+    all_days = pd.RangeIndex(1, last_day + 1)
+    filled = daily_net.reindex(all_days, fill_value=0).astype("int64")
+
+    return pd.DataFrame(
+        {
+            "day": pd.Series(all_days, dtype="int64"),
+            "cumulative_net_expense_in_cents": pd.Series(
+                (-filled.cumsum()).to_numpy(), dtype="int64"
+            ),
+        }
+    )
+
+
+def compute_monthly_cash_flow(
+    df: pd.DataFrame,
+    year: int,
+    month: int,
+) -> tuple[int, int]:
+    """Retorna ``(entradas, saídas)`` brutas do mês em centavos (saídas positivas)."""
+    month_df = filter_transactions_by_month(df, year=year, month=month)
+    if month_df.empty:
+        return 0, 0
+    values = month_df["value_in_cents"].astype("int64")
+    inflow = int(values[values > 0].sum())
+    outflow = int(-values[values < 0].sum())
+    return inflow, outflow
+
+
+def previous_year_month(year: int, month: int) -> tuple[int, int]:
+    """Retorna o ano e o mês imediatamente anteriores ao informado."""
+    validate_year_month(year, month)
+    if month == 1:
+        return year - 1, 12
+    return year, month - 1

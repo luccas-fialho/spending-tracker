@@ -1,22 +1,33 @@
-// Painel principal do Organizador de Gastos (seletor mensal, gráficos Plotly e tabela).
+// Painel do Organizador de Gastos: mês selecionado, resumo, categorias e
+// movimentações. Mobile-first: uma coluna no celular, duas no desktop.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CsvUploadPanel } from "./components/CsvUploadPanel";
-import { PlotlyChart } from "./components/PlotlyChart";
+import { useCallback, useEffect, useState } from "react";
+import { CategoryBreakdown } from "./components/CategoryBreakdown";
+import { ImportButton, ImportDropZone } from "./components/ImportControls";
+import { MonthTabs } from "./components/MonthTabs";
+import { Notice } from "./components/Notice";
+import { SpendingSummary } from "./components/SpendingSummary";
+import { TransactionList } from "./components/TransactionList";
 import {
   fetchAvailableMonths,
   fetchMonthlyDashboard,
   recategorizeTransactions,
   uploadNubankCsvFiles,
 } from "./services/apiClient";
-import type {
-  AvailableMonthItem,
-  ImportCsvResponse,
-  MonthlyDashboardResponse,
-  RecategorizeResponse,
-} from "./types/api";
+import type { AvailableMonthItem, MonthlyDashboardResponse } from "./types/api";
 
-const ALL_CATEGORIES_FILTER = "TODAS";
+interface NoticeState {
+  tone: "success" | "error";
+  message: string;
+}
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 export function App() {
   const [availableMonths, setAvailableMonths] = useState<AvailableMonthItem[]>(
@@ -26,57 +37,65 @@ export function App() {
   const [dashboard, setDashboard] = useState<MonthlyDashboardResponse | null>(
     null,
   );
-  const [selectedCategory, setSelectedCategory] = useState<string>(
-    ALL_CATEGORIES_FILTER,
-  );
-  const [isLoadingDashboard, setIsLoadingDashboard] = useState<boolean>(false);
-  const [isUploading, setIsUploading] = useState<boolean>(false);
-  const [isRecategorizing, setIsRecategorizing] = useState<boolean>(false);
-  const [lastRecategorizeResult, setLastRecategorizeResult] =
-    useState<RecategorizeResponse | null>(null);
-  const [lastImportResult, setLastImportResult] =
-    useState<ImportCsvResponse | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [hasLoadedMonths, setHasLoadedMonths] = useState(false);
+  const [isLoadingDashboard, setIsLoadingDashboard] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isRecategorizing, setIsRecategorizing] = useState(false);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
 
   const loadMonthData = useCallback(async (year: number, month: number) => {
     setIsLoadingDashboard(true);
-    setErrorMessage(null);
     try {
       const data = await fetchMonthlyDashboard(year, month);
       setDashboard(data);
-      setSelectedCategory(ALL_CATEGORIES_FILTER);
+      setSelectedCategory(null);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível carregar os dados do mês selecionado.",
-      );
+      setNotice({
+        tone: "error",
+        message: errorText(error, "Não foi possível carregar o mês escolhido."),
+      });
     } finally {
       setIsLoadingDashboard(false);
     }
   }, []);
+
+  const showMonths = useCallback(
+    async (months: AvailableMonthItem[], preferredKey?: string) => {
+      setAvailableMonths(months);
+      if (months.length === 0) {
+        return;
+      }
+      const target =
+        months.find((item) => item.month_label === preferredKey) ??
+        months[months.length - 1];
+      setSelectedMonthKey(target.month_label);
+      await loadMonthData(target.year, target.month);
+    },
+    [loadMonthData],
+  );
 
   useEffect(() => {
     let active = true;
     const initialize = async () => {
       try {
         const months = await fetchAvailableMonths();
-        if (!active) {
-          return;
-        }
-        setAvailableMonths(months);
-        if (months.length > 0) {
-          const latest = months[months.length - 1];
-          setSelectedMonthKey(latest.month_label);
-          await loadMonthData(latest.year, latest.month);
+        if (active) {
+          await showMonths(months);
         }
       } catch (error) {
         if (active) {
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Não foi possível conectar à API do Organizador de Gastos.",
-          );
+          setNotice({
+            tone: "error",
+            message: errorText(
+              error,
+              "Não foi possível conectar à API. Verifique se o backend está rodando.",
+            ),
+          });
+        }
+      } finally {
+        if (active) {
+          setHasLoadedMonths(true);
         }
       }
     };
@@ -84,13 +103,14 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [loadMonthData]);
+  }, [showMonths]);
 
-  const handleMonthSelection = (monthLabel: string) => {
-    setSelectedMonthKey(monthLabel);
-    const target = availableMonths.find(
-      (item) => item.month_label === monthLabel,
-    );
+  const handleMonthSelection = (monthKey: string) => {
+    if (monthKey === selectedMonthKey) {
+      return;
+    }
+    setSelectedMonthKey(monthKey);
+    const target = availableMonths.find((item) => item.month_label === monthKey);
     if (target) {
       void loadMonthData(target.year, target.month);
     }
@@ -98,30 +118,22 @@ export function App() {
 
   const handleUploadFiles = async (files: File[]) => {
     setIsUploading(true);
-    setErrorMessage(null);
+    setNotice(null);
     try {
-      const importResult = await uploadNubankCsvFiles(files);
-      setLastImportResult(importResult);
-      setAvailableMonths(importResult.available_months);
-
-      if (importResult.available_months.length > 0) {
-        const currentStillExists = importResult.available_months.find(
-          (item) => item.month_label === selectedMonthKey,
-        );
-        const target =
-          currentStillExists ??
-          importResult.available_months[
-            importResult.available_months.length - 1
-          ];
-        setSelectedMonthKey(target.month_label);
-        await loadMonthData(target.year, target.month);
-      }
+      const result = await uploadNubankCsvFiles(files);
+      const fileWord = result.files_processed === 1 ? "arquivo" : "arquivos";
+      const newWord =
+        result.new_records_saved === 1 ? "transação nova" : "transações novas";
+      setNotice({
+        tone: "success",
+        message: `${result.files_processed} ${fileWord} importado(s): ${result.new_records_saved} ${newWord}.`,
+      });
+      await showMonths(result.available_months, selectedMonthKey);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Falha ao importar os arquivos CSV.",
-      );
+      setNotice({
+        tone: "error",
+        message: errorText(error, "Não foi possível importar os arquivos CSV."),
+      });
     } finally {
       setIsUploading(false);
     }
@@ -129,10 +141,13 @@ export function App() {
 
   const handleRecategorize = async () => {
     setIsRecategorizing(true);
-    setErrorMessage(null);
+    setNotice(null);
     try {
       const result = await recategorizeTransactions();
-      setLastRecategorizeResult(result);
+      setNotice({
+        tone: "success",
+        message: `Categorias atualizadas: ${result.changed_transactions} de ${result.total_transactions} transações mudaram.`,
+      });
       const current = availableMonths.find(
         (item) => item.month_label === selectedMonthKey,
       );
@@ -140,284 +155,119 @@ export function App() {
         await loadMonthData(current.year, current.month);
       }
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Falha ao reclassificar as transações.",
-      );
+      setNotice({
+        tone: "error",
+        message: errorText(error, "Não foi possível atualizar as categorias."),
+      });
     } finally {
       setIsRecategorizing(false);
     }
   };
 
-  const transactionCategories = useMemo(() => {
-    if (!dashboard) {
-      return [];
+  const handleSelectCategory = (category: string) => {
+    const next = selectedCategory === category ? null : category;
+    setSelectedCategory(next);
+    // No celular a lista fica abaixo: leva a pessoa até ela.
+    if (next && window.matchMedia("(max-width: 1023px)").matches) {
+      document.getElementById("movimentacoes")?.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "start",
+      });
     }
-    const seen = new Set<string>();
-    for (const tx of dashboard.transactions) {
-      seen.add(tx.category);
-    }
-    return Array.from(seen).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [dashboard]);
+  };
 
-  const visibleTransactions = useMemo(() => {
-    if (!dashboard) {
-      return [];
-    }
-    if (selectedCategory === ALL_CATEGORIES_FILTER) {
-      return dashboard.transactions;
-    }
-    return dashboard.transactions.filter(
-      (tx) => tx.category === selectedCategory,
-    );
-  }, [dashboard, selectedCategory]);
-
-  const topCategory = dashboard?.categories[0] ?? null;
+  const isBusy = isUploading || isRecategorizing;
+  const hasData = availableMonths.length > 0;
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-violet-700 text-sm font-bold text-white">
-                R$
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Organizador de Gastos
-              </h1>
-            </div>
-            <p className="mt-1 text-sm text-slate-600">
-              Categorização híbrida e análise mensal de extratos bancários em
-              CSV
-            </p>
+    <div className="min-h-dvh pb-[env(safe-area-inset-bottom)]">
+      <header className="sticky top-0 z-10 border-b border-line bg-paper/90 backdrop-blur">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="flex h-14 items-center justify-between gap-3">
+            <h1 className="text-[15px] font-semibold text-ink">
+              Organizador de Gastos
+            </h1>
+            {hasData && (
+              <ImportButton isBusy={isUploading} onFiles={handleUploadFiles} />
+            )}
           </div>
-
-          {availableMonths.length > 0 && (
-            <div className="flex items-center gap-3">
-              <label
-                htmlFor="month-selector"
-                className="text-sm font-medium text-slate-700"
-              >
-                Mês de referência:
-              </label>
-              <select
-                id="month-selector"
-                value={selectedMonthKey}
-                onChange={(event) => handleMonthSelection(event.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 shadow-xs focus:border-violet-600 focus:outline-none"
-              >
-                {[...availableMonths].reverse().map((item) => (
-                  <option key={item.month_label} value={item.month_label}>
-                    {item.display_label}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {hasData && (
+            <MonthTabs
+              months={availableMonths}
+              selectedKey={selectedMonthKey}
+              onSelect={handleMonthSelection}
+            />
           )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-        <CsvUploadPanel
-          isUploading={isUploading}
-          lastImportResult={lastImportResult}
-          errorMessage={errorMessage}
-          onUploadFiles={handleUploadFiles}
-          isRecategorizing={isRecategorizing}
-          lastRecategorizeResult={lastRecategorizeResult}
-          onRecategorize={handleRecategorize}
-        />
-
-        {availableMonths.length === 0 && !isLoadingDashboard && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
-            <h2 className="text-lg font-semibold text-slate-900">
-              Nenhum extrato importado ainda
-            </h2>
-            <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600">
-              Envie um ou mais arquivos CSV de extrato do Nubank no painel acima
-              para categorizar suas transações e visualizar os gráficos do mês.
-            </p>
-          </section>
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
+        {notice && (
+          <Notice
+            tone={notice.tone}
+            message={notice.message}
+            onDismiss={() => setNotice(null)}
+          />
         )}
 
-        {isLoadingDashboard && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-medium text-slate-600 shadow-sm">
-            Carregando painel mensal...
+        {hasLoadedMonths && !hasData && (
+          <div className="mx-auto max-w-xl pt-6">
+            <ImportDropZone isBusy={isUploading} onFiles={handleUploadFiles} />
           </div>
         )}
 
-        {dashboard && !isLoadingDashboard && (
-          <>
-            <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                  Gasto líquido ({dashboard.display_label})
-                </p>
-                <p className="mt-2 text-2xl font-bold text-slate-900">
-                  {dashboard.formatted_total_net_expense}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Descontando estornos e reembolsos por categoria
-                </p>
-              </div>
+        {!dashboard && hasData && isLoadingDashboard && (
+          <p className="py-16 text-center text-sm text-ink-soft">
+            Carregando o mês…
+          </p>
+        )}
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                  Maior categoria no mês
-                </p>
-                <p className="mt-2 text-2xl font-bold text-slate-900">
-                  {topCategory ? topCategory.category : "—"}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {topCategory
-                    ? `${topCategory.formatted_net_expense} (${topCategory.percentage_label})`
-                    : "Sem gastos líquidos no período"}
-                </p>
-              </div>
+        {dashboard && (
+          <div
+            aria-busy={isLoadingDashboard}
+            className={`grid grid-cols-1 gap-4 transition-opacity lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-start lg:gap-6 ${
+              isLoadingDashboard ? "opacity-60" : ""
+            }`}
+          >
+            <div className="min-w-0 space-y-4">
+              <SpendingSummary dashboard={dashboard} />
+              <CategoryBreakdown
+                categories={dashboard.categories}
+                selectedCategory={selectedCategory}
+                onSelectCategory={handleSelectCategory}
+              />
+            </div>
+            <TransactionList
+              transactions={dashboard.transactions}
+              selectedCategory={selectedCategory}
+              onClearCategory={() => setSelectedCategory(null)}
+            />
+          </div>
+        )}
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                  Movimentações no mês
-                </p>
-                <p className="mt-2 text-2xl font-bold text-slate-900">
-                  {dashboard.transactions.length}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Distribuídas em {dashboard.categories.length} categoria(s) com
-                  gasto líquido
-                </p>
-              </div>
-            </section>
-
-            <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <PlotlyChart figure={dashboard.bar_chart} heightPx={390} />
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <PlotlyChart figure={dashboard.donut_chart} heightPx={390} />
-              </div>
-            </section>
-
-            {dashboard.categories.length > 0 && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Resumo por categoria — {dashboard.display_label}
-                </h2>
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {dashboard.categories.map((item) => (
-                    <button
-                      key={item.category}
-                      type="button"
-                      onClick={() =>
-                        setSelectedCategory((prev) =>
-                          prev === item.category
-                            ? ALL_CATEGORIES_FILTER
-                            : item.category,
-                        )
-                      }
-                      className={`cursor-pointer rounded-xl border p-4 text-left transition ${
-                        selectedCategory === item.category
-                          ? "border-violet-600 bg-violet-50/70"
-                          : "border-slate-200 hover:border-violet-300"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-900">
-                          {item.category}
-                        </span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                          {item.percentage_label}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-lg font-bold text-slate-900">
-                        {item.formatted_net_expense}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {item.transaction_count} transação(ões)
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Transações de {dashboard.display_label} (
-                  {visibleTransactions.length})
-                </h2>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory(ALL_CATEGORIES_FILTER)}
-                    className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition ${
-                      selectedCategory === ALL_CATEGORIES_FILTER
-                        ? "bg-violet-700 text-white"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                    }`}
-                  >
-                    Todas
-                  </button>
-                  {transactionCategories.map((category) => (
-                    <button
-                      key={category}
-                      type="button"
-                      onClick={() => setSelectedCategory(category)}
-                      className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition ${
-                        selectedCategory === category
-                          ? "bg-violet-700 text-white"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                      }`}
-                    >
-                      {category}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                      <th className="py-3 pr-4">Data</th>
-                      <th className="py-3 pr-4">Descrição</th>
-                      <th className="py-3 pr-4">Categoria</th>
-                      <th className="py-3 text-right">Valor</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {visibleTransactions.map((tx) => (
-                      <tr key={tx.identifier} className="hover:bg-slate-50/80">
-                        <td className="py-3 pr-4 whitespace-nowrap text-slate-600">
-                          {tx.formatted_date}
-                        </td>
-                        <td className="py-3 pr-4 font-medium text-slate-900">
-                          {tx.description}
-                        </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
-                          <span className="inline-flex rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-800">
-                            {tx.category}
-                          </span>
-                        </td>
-                        <td
-                          className={`py-3 text-right font-semibold whitespace-nowrap ${
-                            tx.value_in_cents < 0
-                              ? "text-rose-700"
-                              : "text-emerald-700"
-                          }`}
-                        >
-                          {tx.formatted_value}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </>
+        {hasData && (
+          <section
+            aria-labelledby="settings-title"
+            className="flex flex-col gap-3 rounded-3xl border border-line px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+          >
+            <div>
+              <h2 id="settings-title" className="text-sm font-semibold text-ink">
+                Categorias erradas?
+              </h2>
+              <p className="mt-1 max-w-prose text-sm text-ink-soft">
+                Depois de editar as regras de categorias, aplique de novo a todas
+                as transações já importadas.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleRecategorize()}
+              className="shrink-0 cursor-pointer self-start rounded-full bg-surface px-4 py-2 text-sm font-medium text-ink shadow-[0_0_0_1px_var(--color-line)] hover:shadow-[0_0_0_1px_var(--color-ink-soft)] disabled:cursor-wait disabled:opacity-60 sm:self-auto"
+            >
+              {isRecategorizing ? "Atualizando…" : "Atualizar categorias"}
+            </button>
+          </section>
         )}
       </main>
     </div>

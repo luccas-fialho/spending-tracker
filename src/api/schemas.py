@@ -46,6 +46,7 @@ class CategoryExpenseItem(BaseModel):
     formatted_net_expense: str
     transaction_count: int
     percentage_label: str
+    share_basis_points: int  # participação no total em centésimos de %, 0 a 10000
 
 
 class TransactionItem(BaseModel):
@@ -57,11 +58,23 @@ class TransactionItem(BaseModel):
     value_in_cents: int
     formatted_value: str
     description: str
+    title: str  # nome legível da contraparte (sem banco, agência e documento)
+    kind_label: str  # tipo curto da transação, ex.: "Pix enviado"; vazio se desconhecido
     category: str
 
 
+class MonthComparison(BaseModel):
+    """Gasto do mês anterior para comparação com o mês selecionado."""
+
+    display_label: str
+    total_net_expense_in_cents: int
+    formatted_total_net_expense: str
+    difference_in_cents: int  # positivo = gastou mais no mês selecionado
+    formatted_difference: str  # valor absoluto da diferença em R$
+
+
 class MonthlyDashboardResponse(BaseModel):
-    """Payload consolidado do painel mensal (resumo, transações e gráficos Plotly)."""
+    """Payload consolidado do painel mensal (resumo, transações e gráfico Plotly)."""
 
     year: int
     month: int
@@ -69,7 +82,13 @@ class MonthlyDashboardResponse(BaseModel):
     display_label: str
     total_net_expense_in_cents: int
     formatted_total_net_expense: str
+    total_inflow_in_cents: int
+    formatted_total_inflow: str
+    total_outflow_in_cents: int
+    formatted_total_outflow: str
+    balance_in_cents: int
+    formatted_balance: str
+    comparison: MonthComparison | None
     categories: list[CategoryExpenseItem]
     transactions: list[TransactionItem]
-    bar_chart: dict[str, Any]
-    donut_chart: dict[str, Any]
+    pace_chart: dict[str, Any]

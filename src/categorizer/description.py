@@ -77,3 +77,60 @@ def parse_description(description: str) -> ParsedDescription:
         is_pix=is_pix,
     )
 
+
+# Rótulos curtos e legíveis para o tipo de transação (exibição).
+_KIND_LABELS: tuple[tuple[str, str], ...] = (
+    ("transferencia enviada pelo pix", "Pix enviado"),
+    ("transferencia recebida pelo pix", "Pix recebido"),
+    ("transferencia enviada", "Transferência enviada"),
+    ("transferencia recebida", "Transferência recebida"),
+    ("compra no debito", "Compra no débito"),
+    ("pagamento de boleto", "Boleto"),
+)
+
+# Números longos (CPF/CNPJ embutido no nome de MEI) poluem o título exibido.
+_LONG_NUMBER_RE = re.compile(r"(?<!\S)[\d.,/\-]{6,}(?!\S)")
+
+_LOWERCASE_NAME_WORDS: frozenset[str] = frozenset(
+    {"de", "da", "do", "das", "dos", "e"}
+)
+
+
+def _soften_uppercase(name: str) -> str:
+    """Converte nomes inteiramente em maiúsculas para iniciais maiúsculas."""
+    if name != name.upper():
+        return name
+    softened: list[str] = []
+    for index, word in enumerate(name.split()):
+        lowered = word.lower()
+        if "." in word:
+            softened.append(word)  # siglas como "S.A." ficam como estão
+        elif index > 0 and lowered in _LOWERCASE_NAME_WORDS:
+            softened.append(lowered)
+        else:
+            softened.append(lowered.capitalize())
+    return " ".join(softened)
+
+
+@dataclass(frozen=True)
+class DisplayDescription:
+    """Descrição pronta para exibição: nome da contraparte e tipo da transação."""
+
+    title: str
+    kind_label: str
+
+
+def describe_for_display(description: str) -> DisplayDescription:
+    """Separa a descrição em título legível e rótulo curto do tipo de transação."""
+    original = str(description).strip()
+    segments = [segment.strip() for segment in original.split(_SEGMENT_SEPARATOR)]
+    if len(segments) >= 2:
+        kind = normalize_text(segments[0])
+        for prefix, label in _KIND_LABELS:
+            if kind.startswith(prefix):
+                name = " ".join(_LONG_NUMBER_RE.sub(" ", segments[1]).split())
+                return DisplayDescription(
+                    title=_soften_uppercase(name or segments[1]),
+                    kind_label=label,
+                )
+    return DisplayDescription(title=_soften_uppercase(original), kind_label="")

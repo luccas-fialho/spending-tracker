@@ -26,6 +26,7 @@ export interface CategoryExpenseItem {
   formatted_net_expense: string;
   transaction_count: number;
   percentage_label: string;
+  share_basis_points: number;
 }
 
 export interface TransactionItem {
@@ -35,7 +36,17 @@ export interface TransactionItem {
   value_in_cents: number;
   formatted_value: string;
   description: string;
+  title: string;
+  kind_label: string;
   category: string;
+}
+
+export interface MonthComparison {
+  display_label: string;
+  total_net_expense_in_cents: number;
+  formatted_total_net_expense: string;
+  difference_in_cents: number;
+  formatted_difference: string;
 }
 
 export interface PlotlyFigurePayload {
@@ -50,8 +61,14 @@ export interface MonthlyDashboardResponse {
   display_label: string;
   total_net_expense_in_cents: number;
   formatted_total_net_expense: string;
+  total_inflow_in_cents: number;
+  formatted_total_inflow: string;
+  total_outflow_in_cents: number;
+  formatted_total_outflow: string;
+  balance_in_cents: number;
+  formatted_balance: string;
+  comparison: MonthComparison | null;
   categories: CategoryExpenseItem[];
   transactions: TransactionItem[];
-  bar_chart: PlotlyFigurePayload;
-  donut_chart: PlotlyFigurePayload;
+  pace_chart: PlotlyFigurePayload;
 }

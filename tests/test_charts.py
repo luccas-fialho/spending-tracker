@@ -7,12 +7,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import pytest
 
-from src.analytics.monthly import aggregate_monthly_expenses_by_category
+from src.analytics.monthly import (
+    aggregate_monthly_expenses_by_category,
+    compute_daily_cumulative_expense,
+    create_empty_daily_cumulative_dataframe,
+)
 from src.categorizer.hybrid import categorize_transactions
 from src.categorizer.rules import load_rules_from_json
 from src.charts.monthly import (
-    create_monthly_category_bar_chart,
-    create_monthly_category_donut_chart,
+    PACE_CURRENT_COLOR,
+    PACE_PREVIOUS_COLOR,
+    create_monthly_pace_chart,
     format_cents_as_brl,
     format_month_reference,
 )
@@ -20,24 +25,12 @@ from src.parser.nubank import load_nubank_csv
 from src.storage.sqlite import load_transactions, save_transactions
 
 
-def _sample_category_summary() -> pd.DataFrame:
-    """Cria um resumo mensal agregado fictício para testes dos gráficos."""
+def _daily(values: list[int]) -> pd.DataFrame:
+    """Cria série diária acumulada fictícia a partir do dia 1."""
     return pd.DataFrame(
         {
-            "category": pd.Series(["Alimentação", "Transporte", "Lazer"], dtype="str"),
-            "net_expense_in_cents": pd.Series([23500, 4590, 1999], dtype="int64"),
-            "transaction_count": pd.Series([3, 2, 1], dtype="int64"),
-        }
-    )
-
-
-def _empty_category_summary() -> pd.DataFrame:
-    """Cria um resumo mensal vazio."""
-    return pd.DataFrame(
-        {
-            "category": pd.Series(dtype="str"),
-            "net_expense_in_cents": pd.Series(dtype="int64"),
-            "transaction_count": pd.Series(dtype="int64"),
+            "day": pd.Series(range(1, len(values) + 1), dtype="int64"),
+            "cumulative_net_expense_in_cents": pd.Series(values, dtype="int64"),
         }
     )
 
@@ -73,59 +66,53 @@ class TestFormattingHelpers:
         assert format_month_reference(2026, 12) == "Dezembro/2026"
 
 
-class TestMonthlyCategoryCharts:
-    """Testes para construção das figuras interativas Plotly (barras e rosca)."""
+class TestMonthlyPaceChart:
+    """Testes da linha de gasto acumulado do mês comparada ao mês anterior."""
 
-    def test_bar_chart_contains_exact_integer_cents_and_brl_labels(self) -> None:
-        summary_df = _sample_category_summary()
-
-        fig = create_monthly_category_bar_chart(summary_df, year=2026, month=3)
+    def test_current_month_highlighted_and_previous_in_gray(self) -> None:
+        fig = create_monthly_pace_chart(
+            _daily([0, 1500, 1500, 23500]),
+            year=2026,
+            month=3,
+            previous_df=_daily([1000, 1000, 9000]),
+        )
 
         assert isinstance(fig, go.Figure)
-        assert len(fig.data) == 1
-        bar_trace = fig.data[0]
-        assert isinstance(bar_trace, go.Bar)
+        previous_trace, current_trace = fig.data
+        assert previous_trace.name == "Fevereiro"
+        assert current_trace.name == "Março"
+        assert current_trace.line.color == PACE_CURRENT_COLOR
+        assert previous_trace.line.color == PACE_PREVIOUS_COLOR
+        assert list(current_trace.y) == [0, 1500, 1500, 23500]
+        assert list(current_trace.customdata)[-1] == "R$ 235,00"
+        assert current_trace.line.shape == "hv"
+        assert fig.layout.xaxis.fixedrange and fig.layout.yaxis.fixedrange
 
-        assert list(bar_trace.x) == ["Alimentação", "Transporte", "Lazer"]
-        assert list(bar_trace.y) == [23500, 4590, 1999]
-        assert list(bar_trace.text) == ["R$ 235,00", "R$ 45,90", "R$ 19,99"]
-        assert "Março/2026" in fig.layout.title.text
-        assert "R$ 300,89" in fig.layout.title.text
-
-        # Garante que a figura é serializável para JSON (pronta para API web futura)
         serialized = json.loads(fig.to_json())
         assert "data" in serialized and "layout" in serialized
 
-    def test_donut_chart_contains_exact_integer_cents_and_total_annotation(
-        self,
-    ) -> None:
-        summary_df = _sample_category_summary()
+    def test_january_compares_with_december(self) -> None:
+        fig = create_monthly_pace_chart(
+            _daily([100]), year=2026, month=1, previous_df=_daily([200])
+        )
+        assert [trace.name for trace in fig.data] == ["Dezembro", "Janeiro"]
 
-        fig = create_monthly_category_donut_chart(summary_df, year=2026, month=3)
+    def test_empty_month_renders_message_without_traces(self) -> None:
+        fig = create_monthly_pace_chart(
+            create_empty_daily_cumulative_dataframe(), year=2026, month=3
+        )
+        assert len(fig.data) == 0
+        assert any("Nenhum gasto" in ann.text for ann in fig.layout.annotations)
 
-        assert isinstance(fig, go.Figure)
-        assert len(fig.data) == 1
-        pie_trace = fig.data[0]
-        assert isinstance(pie_trace, go.Pie)
-        assert pie_trace.hole == 0.45
-        assert list(pie_trace.labels) == ["Alimentação", "Transporte", "Lazer"]
-        assert list(pie_trace.values) == [23500, 4590, 1999]
-        assert "Março/2026" in fig.layout.title.text
-        assert any("R$ 300,89" in ann.text for ann in fig.layout.annotations)
+    def test_rejects_non_integer_series(self) -> None:
+        bad = _daily([1, 2])
+        bad["cumulative_net_expense_in_cents"] = [1.0, 2.0]
+        with pytest.raises(TypeError):
+            create_monthly_pace_chart(bad, year=2026, month=3)
 
-    def test_empty_summary_renders_clean_empty_state_charts(self) -> None:
-        empty_summary = _empty_category_summary()
 
-        bar_fig = create_monthly_category_bar_chart(empty_summary, 2026, 3)
-        donut_fig = create_monthly_category_donut_chart(empty_summary, 2026, 3)
-
-        for fig in (bar_fig, donut_fig):
-            assert isinstance(fig, go.Figure)
-            assert len(fig.data) == 0
-            assert "Março/2026" in fig.layout.title.text
-            assert any(
-                "Nenhum gasto líquido" in ann.text for ann in fig.layout.annotations
-            )
+class TestCorePipeline:
+    """Fluxo completo: CSV -> SQLite -> categorização -> agregação -> gráfico."""
 
     def test_full_core_pipeline_csv_to_sqlite_to_categorizer_to_plotly(
         self, tmp_path: Path
@@ -156,11 +143,13 @@ class TestMonthlyCategoryCharts:
             year=2026,
             month=3,
         )
-        bar_fig = create_monthly_category_bar_chart(summary_df, year=2026, month=3)
-        donut_fig = create_monthly_category_donut_chart(summary_df, year=2026, month=3)
+        daily_df = compute_daily_cumulative_expense(
+            load_transactions(db_path), year=2026, month=3
+        )
+        pace_fig = create_monthly_pace_chart(daily_df, year=2026, month=3)
 
         assert summary_df["category"].tolist() == ["Alimentação", "Lazer", "Transporte"]
         assert summary_df["net_expense_in_cents"].tolist() == [20000, 3990, 2850]
-        assert list(bar_fig.data[0].y) == [20000, 3990, 2850]
-        assert list(donut_fig.data[0].values) == [20000, 3990, 2850]
-        assert "R$ 268,40" in bar_fig.layout.title.text
+        # Último ponto da linha acumulada = total do mês (R$ 268,40)
+        assert list(pace_fig.data[0].y)[-1] == 26840
+        assert list(pace_fig.data[0].customdata)[-1] == "R$ 268,40"

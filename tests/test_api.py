@@ -126,9 +126,39 @@ class TestFastApiEndpoints:
             "66,7%",
             "33,3%",
         ]
+        assert [c["share_basis_points"] for c in dashboard["categories"]] == [
+            6667,
+            3333,
+        ]
         assert len(dashboard["transactions"]) == 4
-        assert "data" in dashboard["bar_chart"]
-        assert "data" in dashboard["donut_chart"]
+        # Entradas: 4500 + 20 ; saídas: 120 + 200
+        assert dashboard["total_inflow_in_cents"] == 452000
+        assert dashboard["total_outflow_in_cents"] == 32000
+        assert dashboard["balance_in_cents"] == 420000
+        assert dashboard["formatted_balance"] == "R$ 4.200,00"
+        # Fevereiro: só o Uber de R$ 50,00
+        assert dashboard["comparison"] == {
+            "display_label": "Fevereiro/2026",
+            "total_net_expense_in_cents": 5000,
+            "formatted_total_net_expense": "R$ 50,00",
+            "difference_in_cents": 25000,
+            "formatted_difference": "R$ 250,00",
+        }
+        assert [t["name"] for t in dashboard["pace_chart"]["data"]] == [
+            "Fevereiro",
+            "Março",
+        ]
+        odonto = next(
+            t for t in dashboard["transactions"] if t["identifier"] == "id-mar-odonto"
+        )
+        assert odonto["title"] == "Consultório Dr. Sorriso"
+        assert odonto["kind_label"] == ""
+
+        # Fevereiro não tem mês anterior com dados: sem comparação
+        february = client.get("/api/months/2026/2").json()
+        assert february["comparison"] is None
+        assert february["transactions"][0]["title"] == "Uber"
+        assert february["transactions"][0]["kind_label"] == "Compra no débito"
 
     def test_returns_400_with_portuguese_message_on_invalid_csv(
         self, tmp_path: Path
