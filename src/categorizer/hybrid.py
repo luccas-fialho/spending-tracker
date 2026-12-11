@@ -27,6 +27,17 @@ from src.schema import (
 # sem consultar regras nem LLM: nomes de pessoas nunca saem da máquina.
 TRANSFER_CATEGORY = "Transferências"
 
+# Pix para empresas que nem regras nem LLM identificaram (ex.: intermediadores
+# de pagamento) ficam aqui em vez de ``'Outros'``.
+PIX_CATEGORY = "Pix"
+
+
+def apply_pix_fallback(category: str, description: str) -> str:
+    """Troca ``'Outros'`` por ``'Pix'`` quando a transação foi feita via Pix."""
+    if category == FALLBACK_CATEGORY and parse_description(description).is_pix:
+        return PIX_CATEGORY
+    return category
+
 
 def build_allowed_categories(
     rules: Mapping[str, Sequence[str]],
@@ -71,13 +82,14 @@ def categorize_description(
         compiled_rules,
     )
     if local_category is not None:
-        return local_category
+        return apply_pix_fallback(local_category, description)
 
-    return classify_with_llm_fallback(
+    llm_category = classify_with_llm_fallback(
         classification_text,
         allowed_categories,
         llm_classifier=llm_classifier,
     )
+    return apply_pix_fallback(llm_category, description)
 
 
 def categorize_transactions(
@@ -94,7 +106,7 @@ def categorize_transactions(
     1. Pix/TED de ou para pessoa física -> ``'Transferências'``;
     2. regras JSON aplicadas apenas à contraparte (sem banco/agência/conta);
     3. LLM (em lote, quando o adaptador suporta) para o que sobrou;
-    4. ``'Outros'`` como fallback final.
+    4. ``'Outros'`` como fallback final, ou ``'Pix'`` se a transação foi via Pix.
 
     Por padrão (``overwrite_existing=False``), preserva categorias já preenchidas
     (ex.: carregadas do SQLite) para não reprocessar transações no LLM.
@@ -115,6 +127,7 @@ def categorize_transactions(
     # Cada posição guarda a categoria final ou o texto pendente de LLM.
     resolved: list[str | None] = []
     pending_texts: list[str | None] = []
+    preserved: list[bool] = []
 
     for description, existing_category in zip(
         result["description"],
@@ -124,6 +137,7 @@ def categorize_transactions(
         if not overwrite_existing and cleaned_existing != "":
             resolved.append(cleaned_existing)
             pending_texts.append(None)
+            preserved.append(True)
             continue
 
         local_category, classification_text = categorize_without_llm(
@@ -131,6 +145,7 @@ def categorize_transactions(
             compiled_rules,
         )
         resolved.append(local_category)
+        preserved.append(False)
         pending_texts.append(None if local_category is not None else classification_text)
 
     llm_answers = classify_many_with_llm_fallback(
@@ -139,12 +154,22 @@ def categorize_transactions(
         llm_classifier=llm_classifier,
     )
 
-    final_categories = [
-        category
-        if category is not None
-        else llm_answers.get(str(text).strip(), FALLBACK_CATEGORY)
-        for category, text in zip(resolved, pending_texts)
-    ]
+    final_categories: list[str] = []
+    for category, text, description, is_preserved in zip(
+        resolved,
+        pending_texts,
+        result["description"],
+        preserved,
+    ):
+        if is_preserved:
+            final_categories.append(str(category))
+            continue
+        computed = (
+            category
+            if category is not None
+            else llm_answers.get(str(text).strip(), FALLBACK_CATEGORY)
+        )
+        final_categories.append(apply_pix_fallback(computed, str(description)))
 
     result["category"] = pd.Series(
         final_categories,

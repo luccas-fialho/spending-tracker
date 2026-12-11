@@ -658,3 +658,53 @@ class TestClassifyManyWithLlmFallback:
         assert classify_many_with_llm_fallback(["A"], ("Lazer",), None) == {
             "A": "Outros"
         }
+
+
+class TestPixFallbackCategory:
+    """Pix que terminaria em 'Outros' vai para a categoria 'Pix'."""
+
+    PIX_COMPANY = (
+        "Transferência enviada pelo Pix - INTERMEDIADOR FICTICIO LTDA - "
+        "12.345.678/0001-90 - BANCO EXEMPLO (0001) Agência: 1 Conta: 2-0"
+    )
+    PIX_PERSON = (
+        "Transferência enviada pelo Pix - Fulano de Tal - •••.123.456-•• - "
+        "BANCO EXEMPLO (0001) Agência: 1 Conta: 1234567-8"
+    )
+
+    def test_unidentified_pix_goes_to_pix_but_other_outros_stay(self) -> None:
+        spy = SpyBatchLLMClassifier(default_response="Outros")
+        result = categorize_transactions(
+            _nubank_df(
+                [
+                    self.PIX_COMPANY,
+                    self.PIX_PERSON,
+                    "Compra no débito - LOJA DESCONHECIDA",
+                ]
+            ),
+            {"Alimentação": ["ifood"]},
+            llm_classifier=spy,
+        )
+        assert result["category"].tolist() == ["Pix", "Transferências", "Outros"]
+
+    def test_identified_pix_keeps_llm_category(self) -> None:
+        spy = SpyBatchLLMClassifier(default_response="Alimentação")
+        result = categorize_transactions(
+            _nubank_df([self.PIX_COMPANY]),
+            {"Alimentação": ["ifood"]},
+            llm_classifier=spy,
+        )
+        assert result["category"].tolist() == ["Alimentação"]
+
+    def test_pix_without_llm_and_explicit_outros_rule_go_to_pix(self) -> None:
+        result = categorize_transactions(
+            _nubank_df([self.PIX_COMPANY]),
+            {"Outros": ["intermediador ficticio"]},
+        )
+        assert result["category"].tolist() == ["Pix"]
+
+    def test_preserved_category_is_not_changed_without_overwrite(self) -> None:
+        df = _nubank_df([self.PIX_COMPANY])
+        df["category"] = "Outros"
+        result = categorize_transactions(df, {"Alimentação": ["ifood"]})
+        assert result["category"].tolist() == ["Outros"]

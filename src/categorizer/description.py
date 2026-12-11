@@ -40,10 +40,12 @@ class ParsedDescription:
     - ``classification_text``: texto usado nas regras e no LLM (só a contraparte,
       quando o formato é reconhecido; senão a descrição original).
     - ``is_person_transfer``: transferência de/para pessoa física (CPF mascarado).
+    - ``is_pix``: a transação foi feita via Pix (enviada ou recebida).
     """
 
     classification_text: str
     is_person_transfer: bool
+    is_pix: bool = False
 
 
 def _strip_numeric_tokens(text: str) -> str:
@@ -65,10 +67,13 @@ def parse_description(description: str) -> ParsedDescription:
         return ParsedDescription(classification_text=original, is_person_transfer=False)
 
     counterparty = _strip_numeric_tokens(segments[1]) or segments[1]
+    is_pix = kind.startswith(_TRANSFER_PREFIXES) and "pix" in kind.split()
     is_person = kind.startswith(_TRANSFER_PREFIXES) and any(
         _MASKED_CPF_RE.match(segment) for segment in segments[2:]
     )
     return ParsedDescription(
         classification_text=counterparty,
         is_person_transfer=is_person,
+        is_pix=is_pix,
     )
+

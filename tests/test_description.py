@@ -74,3 +74,20 @@ class TestParseDescription:
         parsed = parse_description(description)
         assert parsed.classification_text == description
         assert parsed.is_person_transfer is False
+
+class TestIsPix:
+    """Identificação de transações feitas via Pix."""
+
+    @pytest.mark.parametrize(
+        ("description", "expected"),
+        [
+            (PIX_TO_COMPANY, True),
+            (PIX_TO_PERSON, True),
+            (PIX_FROM_PERSON_OPEN_BANKING, True),
+            ("Transferência enviada - EMPRESA X - 11.222.333/0001-44 - BANCO", False),
+            ("Compra no débito - LOJA EXEMPLO", False),
+            ("Transferência Pix - Pessoa Física", False),
+        ],
+    )
+    def test_detects_pix(self, description: str, expected: bool) -> None:
+        assert parse_description(description).is_pix is expected
