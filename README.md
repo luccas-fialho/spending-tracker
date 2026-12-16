@@ -1,5 +1,7 @@
 # spending-tracker
 
+**Português** · [English](README.en.md)
+
 Aplicação fullstack em **Python + React/TypeScript** que organiza gastos pessoais a partir de extratos bancários em CSV do Nubank, com **categorização híbrida** (motor determinístico de regras JSON + fallback opcional via LLM) e **gráficos mensais interativos** em Plotly.
 
 ---
